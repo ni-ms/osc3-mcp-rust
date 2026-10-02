@@ -6,7 +6,7 @@ use std::sync::Arc;
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
 use vizia_plug::widgets::*;
-use vizia_plug::{create_vizia_editor, ViziaState, ViziaTheming};
+use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 
 // --- MODERN COLOR PALETTE ---
 struct ColorPalette;
@@ -16,7 +16,6 @@ impl ColorPalette {
     pub const OSC3_ACCENT: Color = Color::rgb(244, 63, 94); // Rose
     pub const FILTER_ACCENT: Color = Color::rgb(168, 85, 247); // Purple
     pub const ENV_ACCENT: Color = Color::rgb(129, 140, 248); // Indigo
-    pub const BG_CARD_ALT: Color = Color::rgb(28, 28, 34);
     pub const TEXT_HIGH: Color = Color::rgb(248, 250, 252);
     pub const TEXT_MED: Color = Color::rgb(148, 163, 184);
 }
@@ -36,7 +35,7 @@ struct Data {
 impl Model for Data {}
 
 pub(crate) fn default_state() -> Arc<ViziaState> {
-    ViziaState::new(|| (760, 740))
+    ViziaState::new(|| (780, 820))
 }
 
 // --- MODERN STYLESHEET ---
@@ -48,15 +47,15 @@ pub(crate) fn default_state() -> Arc<ViziaState> {
 // that must be reliable is set in Rust via `.gap()`/`.padding()` instead.
 const UI_STYLESHEET: &str = r#"
     .root {
-        background-color: #0A0A0C;
+        background-color: #0C111B;
     }
 
     /* ---- Header ---- */
     .header {
-        height: 56px;
-        background-color: #121216;
+        height: 64px;
+        background-color: #101724;
         border-width: 0px 0px 1px 0px;
-        border-color: #26262E;
+        border-color: #293346;
         padding-left: 18px;
         padding-right: 18px;
         gap: 10px;
@@ -65,15 +64,15 @@ const UI_STYLESHEET: &str = r#"
     .app-title {
         color: #F8FAFC;
         font-weight: 800;
-        font-size: 17px;
+        font-size: 19px;
     }
     .app-subtitle {
         color: #6366F1;
         font-weight: 700;
-        font-size: 9px;
+        font-size: 10px;
     }
     .app-version {
-        color: #475569;
+        color: #94A3B8;
         font-size: 10px;
     }
     .meter-stack {
@@ -82,18 +81,18 @@ const UI_STYLESHEET: &str = r#"
         width: auto;
     }
     .meter-caption {
-        color: #64748B;
-        font-size: 8px;
+        color: #94A3B8;
+        font-size: 9px;
         font-weight: 700;
     }
 
     /* ---- Module cards ---- */
     .module-card {
-        background-color: #15151A;
-        border: 1px solid #26262E;
-        corner-radius: 10px;
-        padding: 16px;
-        gap: 14px;
+        background-color: #151E2C;
+        border: 1px solid #293346;
+        corner-radius: 12px;
+        padding: 14px;
+        gap: 12px;
     }
     .module-head {
         height: 18px;
@@ -106,20 +105,31 @@ const UI_STYLESHEET: &str = r#"
         font-weight: 700;
     }
 
+    .audition-panel {
+        background-color: #101724;
+        border-width: 1px 0px 0px 0px;
+        border-color: #293346;
+        padding: 12px 20px 16px 20px;
+        gap: 10px;
+        height: 132px;
+    }
+    .audition-heading { color: #CBD5E1; font-size: 11px; font-weight: 700; }
+    .audition-hint { color: #94A3B8; font-size: 10px; }
+
     /* ---- Knobs ---- */
     .knob-stack {
         alignment: center;
-        gap: 6px;
+        gap: 4px;
         width: auto;
     }
     .knob-label {
-        font-size: 9px;
+        font-size: 10px;
         font-weight: 700;
-        color: #64748B;
+        color: #94A3B8;
         text-align: center;
     }
     .knob-value {
-        font-size: 9px;
+        font-size: 10px;
         color: #94A3B8;
         text-align: center;
         width: 60px;
@@ -129,7 +139,7 @@ const UI_STYLESHEET: &str = r#"
     .octave-counter {
         background-color: #0F141F;
         corner-radius: 6px;
-        border: 1px solid #2E3340;
+        border: 1px solid #344158;
         overflow: hidden;
         alignment: center;
     }
@@ -156,8 +166,8 @@ const UI_STYLESHEET: &str = r#"
 
     /* ---- Dropdowns ---- */
     .dropdown-trigger {
-        background-color: #1C1C22;
-        border: 1px solid #2E3340;
+        background-color: #1C2738;
+        border: 1px solid #344158;
         corner-radius: 6px;
         alignment: center;
         transition: border-color 120ms;
@@ -171,8 +181,8 @@ const UI_STYLESHEET: &str = r#"
        text on this dark panel. The hover rule below is class-scoped so it beats
        the default `button:hover` (which only lightens the background). */
     .dropdown-list {
-        background-color: #1C1C22;
-        border: 1px solid #2E3340;
+        background-color: #1C2738;
+        border: 1px solid #344158;
         corner-radius: 6px;
         padding: 4px;
         gap: 2px;
@@ -526,15 +536,17 @@ fn create_osc_section(
             }
             _ => {}
         })
-        .height(Pixels(96.0));
+        .height(Pixels(112.0));
     })
-    .class("module-card");
+    .class("module-card")
+    .height(Pixels(174.0));
 }
 
 pub(crate) fn create(
     params: Arc<SineParams>,
     peak: Arc<PeakMeter>,
     preview: Arc<crate::audio_copy::PreviewPlayer>,
+    audition_note: Arc<super::keyboard::AuditionNote>,
     editor_state: Arc<ViziaState>,
 ) -> Option<Box<dyn Editor>> {
     create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
@@ -543,7 +555,8 @@ pub(crate) fn create(
             .expect("Failed to load styles");
         cx.add_stylesheet(super::knob::KNOB_CSS).ok();
         cx.add_stylesheet(super::meter::METER_CSS).ok();
-        cx.add_stylesheet(super::tab_switcher::TABSWITCHER_THEME).ok();
+        cx.add_stylesheet(super::tab_switcher::TABSWITCHER_THEME)
+            .ok();
         cx.add_stylesheet(crate::ai::chat_ui::CHAT_STYLES).ok();
         cx.add_stylesheet(crate::audio_copy::AUDIO_COPY_STYLES).ok();
         cx.add_stylesheet(SETTINGS_CSS).ok();
@@ -563,12 +576,17 @@ pub(crate) fn create(
         let audio_params = params.clone();
         let audio_preview = preview.clone();
         let meter = peak.clone();
+        let audition_note = audition_note.clone();
 
         VStack::new(cx, move |cx| {
             // Header: title block, flexible spacer, live output meter, version.
             HStack::new(cx, move |cx| {
-                Label::new(cx, "TONEMORPH").class("app-title");
-                Label::new(cx, "POLY SYNTH").class("app-subtitle");
+                VStack::new(cx, |cx| {
+                    Label::new(cx, "TONEMORPH").class("app-title");
+                    Label::new(cx, "TRIPLE OSCILLATOR SYNTH").class("app-subtitle");
+                })
+                .gap(Pixels(2.0))
+                .width(Auto);
 
                 // Flexible spacer pushes the meter/version to the right edge.
                 Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
@@ -589,7 +607,7 @@ pub(crate) fn create(
             let main_tabs = vec![
                 TabDefinition::new("oscillators", "OSCILLATORS"),
                 TabDefinition::new("envelope", "ENVELOPE"),
-                TabDefinition::new("filters_fx", "FILTER & FX"),
+                TabDefinition::new("filters_fx", "FILTER"),
                 TabDefinition::new("ai", "AI ASSIST"),
                 TabDefinition::new("audio_copy", "AUDIO COPY"),
             ];
@@ -597,30 +615,33 @@ pub(crate) fn create(
             TabSwitcher::new(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
                     "oscillators" => {
-                        VStack::new(cx, |cx| {
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 1",
-                                ColorPalette::OSC1_ACCENT,
-                                ACCENT_OSC1,
-                                |p| &p.osc1,
-                            );
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 2",
-                                ColorPalette::OSC2_ACCENT,
-                                ACCENT_OSC2,
-                                |p| &p.osc2,
-                            );
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 3",
-                                ColorPalette::OSC3_ACCENT,
-                                ACCENT_OSC3,
-                                |p| &p.osc3,
-                            );
-                        })
-                        .gap(Pixels(12.0));
+                        ScrollView::new(cx, |cx| {
+                            VStack::new(cx, |cx| {
+                                create_osc_section(
+                                    cx,
+                                    "OSCILLATOR 1",
+                                    ColorPalette::OSC1_ACCENT,
+                                    ACCENT_OSC1,
+                                    |p| &p.osc1,
+                                );
+                                create_osc_section(
+                                    cx,
+                                    "OSCILLATOR 2",
+                                    ColorPalette::OSC2_ACCENT,
+                                    ACCENT_OSC2,
+                                    |p| &p.osc2,
+                                );
+                                create_osc_section(
+                                    cx,
+                                    "OSCILLATOR 3",
+                                    ColorPalette::OSC3_ACCENT,
+                                    ACCENT_OSC3,
+                                    |p| &p.osc3,
+                                );
+                            })
+                            .gap(Pixels(12.0))
+                            .height(Auto);
+                        });
                     }
                     "filters_fx" => {
                         VStack::new(cx, |cx| {
@@ -646,26 +667,13 @@ pub(crate) fn create(
                                 .alignment(Alignment::Center);
                             })
                             .class("module-card");
-
-                            VStack::new(cx, |cx| {
-                                module_header(cx, "POST-PROCESS FX", ColorPalette::FILTER_ACCENT);
-                                Element::new(cx)
-                                    .height(Pixels(60.0))
-                                    .background_color(ColorPalette::BG_CARD_ALT)
-                                    .corner_radius(Pixels(6.0));
-                            })
-                            .class("module-card");
                         })
                         .gap(Pixels(12.0));
                     }
                     "envelope" => {
                         VStack::new(cx, |cx| {
                             VStack::new(cx, |cx| {
-                                module_header(
-                                    cx,
-                                    "AMPLITUDE ENVELOPE",
-                                    ColorPalette::ENV_ACCENT,
-                                );
+                                module_header(cx, "AMPLITUDE ENVELOPE", ColorPalette::ENV_ACCENT);
                                 HStack::new(cx, |cx| {
                                     knob_cell(cx, "ATTACK", ACCENT_DEFAULT, Data::params, |p| {
                                         &p.adsr.attack
@@ -689,11 +697,7 @@ pub(crate) fn create(
                             // AMOUNT (octaves) that sets how far it sweeps the
                             // cutoff. AMOUNT = 0 leaves the filter static.
                             VStack::new(cx, |cx| {
-                                module_header(
-                                    cx,
-                                    "FILTER ENVELOPE",
-                                    ColorPalette::FILTER_ACCENT,
-                                );
+                                module_header(cx, "FILTER ENVELOPE", ColorPalette::FILTER_ACCENT);
                                 HStack::new(cx, |cx| {
                                     knob_cell(cx, "AMOUNT", ACCENT_FILTER, Data::params, |p| {
                                         &p.filter.env_amount
@@ -730,10 +734,29 @@ pub(crate) fn create(
                     }
                     _ => {}
                 })
-                .padding(Pixels(20.0));
+                .padding(Pixels(18.0));
             })
             .width(Stretch(1.0))
             .height(Stretch(1.0));
+
+            VStack::new(cx, |cx| {
+                HStack::new(cx, |cx| {
+                    Label::new(cx, "PLAY THE PATCH").class("audition-heading");
+                    Element::new(cx).width(Stretch(1.0));
+                    Label::new(cx, "C4 – C6  ·  Click and hold, or drag to play")
+                        .class("audition-hint");
+                })
+                .height(Pixels(18.0))
+                .alignment(Alignment::Center);
+                super::keyboard::Keyboard::new(cx, audition_note.clone());
+            })
+            .class("audition-panel")
+            .height(Pixels(132.0))
+            .padding(Pixels(12.0))
+            .padding_left(Pixels(20.0))
+            .padding_right(Pixels(20.0))
+            .padding_bottom(Pixels(16.0))
+            .gap(Pixels(10.0));
 
             // Modal settings overlay; floats above the tabs while open.
             settings::settings_overlay(cx);

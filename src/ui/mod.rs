@@ -10,6 +10,7 @@
 //! `SineSynth::process` (see `lib.rs`).
 
 pub mod editor;
+pub(crate) mod keyboard;
 pub mod knob;
 pub mod meter;
 pub mod settings;

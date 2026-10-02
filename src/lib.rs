@@ -33,6 +33,9 @@ pub struct SineSynth {
     /// RT-safe preview player for the Audio Copy tab. Read on the audio thread,
     /// written from the GUI thread.
     preview: Arc<PreviewPlayer>,
+    audition_note: Arc<ui::keyboard::AuditionNote>,
+    audition_voice: Voice,
+    audition_active_note: u8,
 }
 
 impl Default for SineSynth {
@@ -49,6 +52,9 @@ impl Default for SineSynth {
             voices,
             peak_meter: Arc::new(PeakMeter::new()),
             preview: Arc::new(PreviewPlayer::new()),
+            audition_note: Arc::new(ui::keyboard::AuditionNote::new()),
+            audition_voice: Voice::new(sample_rate),
+            audition_active_note: ui::keyboard::NOTE_OFF,
         }
     }
 }
@@ -62,6 +68,7 @@ impl SineSynth {
             self.params.osc2.unison_voices.value() as usize,
             self.params.osc3.unison_voices.value() as usize,
         ];
+        self.audition_voice.set_unison_voices(counts);
         for voice in &mut self.voices {
             voice.set_unison_voices(counts);
         }
@@ -122,6 +129,7 @@ impl Plugin for SineSynth {
             self.params.clone(),
             self.peak_meter.clone(),
             self.preview.clone(),
+            self.audition_note.clone(),
             self.params.editor_state.clone(),
         )
     }
@@ -133,6 +141,7 @@ impl Plugin for SineSynth {
         _context: &mut impl InitContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate;
+        self.audition_voice.set_sample_rate(self.sample_rate);
         for voice in &mut self.voices {
             voice.set_sample_rate(self.sample_rate);
         }
@@ -140,6 +149,9 @@ impl Plugin for SineSynth {
     }
 
     fn reset(&mut self) {
+        self.audition_note.set(ui::keyboard::NOTE_OFF);
+        self.audition_active_note = ui::keyboard::NOTE_OFF;
+        self.audition_voice.reset();
         for voice in &mut self.voices {
             voice.reset();
         }
@@ -153,6 +165,15 @@ impl Plugin for SineSynth {
     ) -> ProcessStatus {
         let mut next_event = context.next_event();
         self.sync_unison_voice_counts();
+        let note = self.audition_note.load();
+        if note != self.audition_active_note {
+            if note == ui::keyboard::NOTE_OFF {
+                self.audition_voice.note_off();
+            } else {
+                self.audition_voice.note_on(note, 0.75);
+            }
+            self.audition_active_note = note;
+        }
 
         let mut block_peak = 0.0f32;
 
@@ -174,6 +195,9 @@ impl Plugin for SineSynth {
                 sample += voice.render(&frame, self.sample_rate);
             }
 
+            if self.audition_voice.is_active() {
+                sample += self.audition_voice.render(&frame, self.sample_rate);
+            }
             sample = sample.tanh() * 0.5;
             block_peak = block_peak.max(sample.abs());
 

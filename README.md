@@ -8,6 +8,12 @@ cargo xtask bundle osc3-mcp-rust
 
 Working in fl studio v25.1.1
 
+## Sound audition
+
+The keyboard below the tabs plays the current patch from C4 to C6. Click and
+hold a key, or drag across keys to try a melody. Releasing the mouse lets the
+patch's release envelope finish. This keyboard works independently of host MIDI.
+
 ## Tests
 
 Run `cargo test --workspace --locked` before committing. The suite covers DSP,

@@ -2,39 +2,26 @@ use vizia_plug::vizia::prelude::*;
 
 pub const TABSWITCHER_THEME: &str = r#"
 .tabbar {
-  background-color: #18181E;
-  border-bottom: 1px solid #334155;
+  background-color: #101724;
+  border-width: 0px 0px 1px 0px;
+  border-color: #293346;
+  padding: 6px;
 }
-
-.tabbar-inner {
-  child-space: 0px;
-  col-between: 0px;
-}
-
+.tabbar-inner { gap: 4px; }
 button.tab {
   background-color: transparent;
-  color: #F8FAFC;
+  color: #94A3B8;
   border-width: 0px;
+  corner-radius: 6px;
   padding-left: 12px;
   padding-right: 12px;
-  height: 100%;
-  font-size: 12px;
-  transition: background-color 120ms ease, color 120ms ease;
+  font-size: 11px;
+  font-weight: 600;
+  alignment: center;
+  transition: background-color 120ms, color 120ms;
 }
-
-button.tab:hover {
-  background-color: #1E293B;
-}
-
-button.tab.active {
-  background-color: #6366F1;
-  color: #0B1020;
-}
-
-button.tab .tab-label {
-  text-shadow: 0px 0px 0px rgba(0,0,0,0.0);
-}
-
+button.tab:hover { background-color: #1C2738; color: #F8FAFC; }
+button.tab.active { background-color: #2C355A; color: #C7D2FE; }
 "#;
 
 #[derive(Clone, Debug, Data, PartialEq)]
@@ -137,7 +124,7 @@ impl TabSwitcher {
                     });
                 });
             })
-            .height(Pixels(40.0))
+            .height(Pixels(36.0))
             .class("tabbar");
 
             Binding::new(

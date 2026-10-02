@@ -43,6 +43,7 @@ fn full_pool_steals_oldest_note() {
 #[test]
 fn process_and_preview_do_not_allocate_on_audio_thread() {
     let mut synth = support::synth(48000.0);
+    synth.audition_note.set(72);
     synth.preview.set_buffer(Arc::new(vec![0.1; 4096]), 16000);
     synth.preview.play();
     let mut host = support::Host {
@@ -62,4 +63,46 @@ fn process_and_preview_do_not_allocate_on_audio_thread() {
         });
     });
     assert!(channels[0].iter().any(|s| s.abs() > 0.01));
+}
+
+#[test]
+fn keyboard_audition_sounds_releases_and_resets() {
+    let mut synth = support::synth(44100.0);
+    synth.audition_note.set(60);
+    let audio = support::render(&mut synth, 4096, vec![]);
+    assert!(audio[0].iter().any(|x| x.abs() > 0.01));
+    assert_eq!(audio[0], audio[1]);
+    synth.audition_note.set(ui::keyboard::NOTE_OFF);
+    for _ in 0..16 {
+        support::render(&mut synth, 4096, vec![]);
+    }
+    assert!(
+        support::render(&mut synth, 128, vec![])[0]
+            .iter()
+            .all(|x| *x == 0.0)
+    );
+    synth.audition_note.set(72);
+    support::render(&mut synth, 4096, vec![]);
+    synth.reset();
+    assert!(
+        support::render(&mut synth, 128, vec![])[0]
+            .iter()
+            .all(|x| *x == 0.0)
+    );
+}
+
+#[test]
+fn keyboard_release_does_not_release_host_midi_on_same_pitch() {
+    let mut synth = support::synth(44100.0);
+    synth.audition_note.set(60);
+    support::render(&mut synth, 4096, vec![support::on(60, 0)]);
+    synth.audition_note.set(ui::keyboard::NOTE_OFF);
+    for _ in 0..16 {
+        support::render(&mut synth, 4096, vec![]);
+    }
+    assert!(
+        support::render(&mut synth, 128, vec![])[0]
+            .iter()
+            .any(|x| x.abs() > 0.01)
+    );
 }
