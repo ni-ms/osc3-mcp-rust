@@ -90,6 +90,7 @@ impl FrameParams {
 
 pub struct Voice {
     active: bool,
+    age_samples: u64,
     note: u8,
     velocity: f32,
     base_frequency: f32,
@@ -109,6 +110,7 @@ impl Voice {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             active: false,
+            age_samples: 0,
             note: 0,
             velocity: 0.0,
             base_frequency: 440.0,
@@ -123,6 +125,7 @@ impl Voice {
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {
         self.active = true;
+        self.age_samples = 0;
         self.note = note;
         self.velocity = velocity;
         self.base_frequency = 440.0 * (2.0_f32).powf((note as f32 - 69.0) / 12.0);
@@ -154,8 +157,8 @@ impl Voice {
 
     /// Voice-stealing priority: the longer a voice has been playing, the more
     /// eligible it is to be stolen.
-    pub fn age(&self) -> u32 {
-        self.envelope.samples_elapsed()
+    pub fn age(&self) -> u64 {
+        self.age_samples
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
@@ -164,10 +167,12 @@ impl Voice {
         self.filter_env.set_sample_rate(sample_rate);
     }
 
-    /// Clears oscillator/filter state without touching the envelope (used by
-    /// `Plugin::reset`).
+    /// Clears all note state, including both envelopes (used by `Plugin::reset`).
     pub fn reset(&mut self) {
         self.active = false;
+        self.age_samples = 0;
+        self.envelope.reset();
+        self.filter_env.reset();
         self.osc1.reset();
         self.osc2.reset();
         self.osc3.reset();
@@ -185,6 +190,7 @@ impl Voice {
 
     /// Renders one sample from the shared per-frame parameter snapshot.
     pub fn render(&mut self, f: &FrameParams, sample_rate: f32) -> f32 {
+        self.age_samples = self.age_samples.saturating_add(1);
         let base = self.base_frequency;
         let mut sample = render_osc(&mut self.osc1, &f.osc[0], base, sample_rate)
             + render_osc(&mut self.osc2, &f.osc[1], base, sample_rate)
@@ -200,7 +206,8 @@ impl Voice {
             f.filter_sustain,
             f.filter_release,
         );
-        let modulated_cutoff = f.filter_cutoff * 2.0_f32.powf(f.filter_env_amount * filter_env_level);
+        let modulated_cutoff =
+            f.filter_cutoff * 2.0_f32.powf(f.filter_env_amount * filter_env_level);
 
         self.filter
             .set_coefficients(f.filter_mode, modulated_cutoff, f.filter_resonance);
@@ -235,3 +242,7 @@ fn render_osc(osc: &mut UnisonOscillator, fr: &OscFrame, base_freq: f32, sample_
         sample_rate,
     ) * fr.gain
 }
+
+#[cfg(test)]
+#[path = "voice_tests.rs"]
+mod tests;

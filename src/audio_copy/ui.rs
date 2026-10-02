@@ -174,7 +174,9 @@ impl Model for AudioCopyState {
                     let picked = rfd::FileDialog::new()
                         .add_filter(
                             "Audio",
-                            &["wav", "mp3", "flac", "ogg", "oga", "aif", "aiff", "m4a", "aac"],
+                            &[
+                                "wav", "mp3", "flac", "ogg", "oga", "aif", "aiff", "m4a", "aac",
+                            ],
                         )
                         .pick_file();
                     match picked {
@@ -249,7 +251,8 @@ impl Model for AudioCopyState {
 
             AudioCopyEvent::Play(i) => {
                 if let Some(stem) = self.stems_full.get(*i) {
-                    self.preview.set_buffer(stem.samples.clone(), stem.sample_rate);
+                    self.preview
+                        .set_buffer(stem.samples.clone(), stem.sample_rate);
                     self.preview.play();
                     self.status = format!("▶ {}", stem.label);
                 }
@@ -402,4 +405,93 @@ pub fn audio_copy_panel(cx: &mut Context, params: Arc<SineParams>, preview: Arc<
         .class("ac-list");
     })
     .class("ac-root");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn state() -> AudioCopyState {
+        AudioCopyState {
+            params: Arc::new(SineParams::default()),
+            preview: Arc::new(PreviewPlayer::new()),
+            runtime: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            status: String::new(),
+            clip_info: String::new(),
+            use_ml: false,
+            busy: false,
+            stems: vec![],
+            clip: None,
+            stems_full: vec![],
+        }
+    }
+    fn change(state: &mut AudioCopyState, event: AudioCopyEvent) {
+        let mut context = Context::new();
+        state.event(&mut EventContext::new(&mut context), &mut Event::new(event));
+    }
+    #[test]
+    fn separate_without_clip_reports_actionable_status() {
+        let mut state = state();
+        change(&mut state, AudioCopyEvent::Separate);
+        assert_eq!(state.status, "Upload a clip first.");
+        assert!(!state.busy);
+    }
+    #[test]
+    fn stem_completion_load_and_failure_update_state() {
+        let mut state = state();
+        state.busy = true;
+        let stem = Stem {
+            label: "Bass".into(),
+            samples: Arc::new(vec![0.1; 2048]),
+            sample_rate: 16000,
+            kind: super::super::separate::StemKind::Harmonic,
+        };
+        change(
+            &mut state,
+            AudioCopyEvent::StemsReady(vec![stem], Some("fallback".into())),
+        );
+        assert!(!state.busy);
+        assert_eq!(state.stems[0].index, 0);
+        assert_eq!(state.stems[0].label, "Bass");
+        assert!(state.status.contains("fallback"));
+        change(
+            &mut state,
+            AudioCopyEvent::ClipLoaded(Clip {
+                samples: Arc::new(vec![0.0; 2048]),
+                sample_rate: 16000,
+                name: "new.wav".into(),
+                duration_secs: 0.128,
+            }),
+        );
+        assert!(state.stems.is_empty() && state.stems_full.is_empty());
+        assert!(state.clip_info.contains("new.wav"));
+        state.busy = true;
+        change(
+            &mut state,
+            AudioCopyEvent::SeparateFailed("too short".into()),
+        );
+        assert!(!state.busy);
+        assert!(state.status.contains("too short"));
+    }
+    #[test]
+    fn invalid_indices_are_ignored_and_cancel_clears_busy_state() {
+        let mut state = state();
+        for event in [
+            AudioCopyEvent::Play(999),
+            AudioCopyEvent::MatchLocal(999),
+            AudioCopyEvent::MatchAi(999),
+        ] {
+            change(&mut state, event);
+        }
+        assert!(state.status.is_empty());
+        state.busy = true;
+        change(&mut state, AudioCopyEvent::CancelTask);
+        assert!(!state.busy);
+        assert!(state.cancel.load(Ordering::Relaxed));
+        assert_eq!(state.status, "Stopped.");
+        state.busy = true;
+        change(&mut state, AudioCopyEvent::MatchDone("finished".into()));
+        assert!(!state.busy);
+        assert_eq!(state.status, "finished");
+    }
 }

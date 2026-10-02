@@ -19,3 +19,6 @@ pub mod ui;
 
 pub use playback::PreviewPlayer;
 pub use ui::{AUDIO_COPY_STYLES, audio_copy_panel};
+
+#[cfg(test)]
+mod tests;

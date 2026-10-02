@@ -5,10 +5,10 @@
 //! `get_state` tool. `capture` reads the live parameters; `apply` writes them
 //! back by emitting [`RawParamEvent`]s.
 
-use crate::ai::bridge::{emit_set, id_to_mode, id_to_wave, mode_to_id, wave_to_id};
 use crate::SineParams;
+use crate::ai::bridge::{emit_set, id_to_mode, id_to_wave, mode_to_id, wave_to_id};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vizia_plug::widgets::RawParamEvent;
 
 const SCHEMA_VERSION: u32 = 2;
@@ -225,10 +225,12 @@ pub fn presets_dir() -> PathBuf {
 fn sanitize(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-            c
-        } else {
-            '_'
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
         })
         .collect();
     let trimmed = cleaned.trim();
@@ -241,8 +243,11 @@ fn sanitize(name: &str) -> String {
 
 /// Capture the current params and write `presets/<name>.json`.
 pub fn save(p: &SineParams, name: &str) -> Result<PathBuf, String> {
-    let dir = presets_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create presets dir: {e}"))?;
+    save_in(&presets_dir(), p, name)
+}
+
+fn save_in(dir: &Path, p: &SineParams, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create presets dir: {e}"))?;
 
     let mut data = PresetData::capture(p);
     data.name = name.to_string();
@@ -255,7 +260,11 @@ pub fn save(p: &SineParams, name: &str) -> Result<PathBuf, String> {
 
 /// Read `presets/<name>.json` into a [`PresetData`].
 pub fn load(name: &str) -> Result<PresetData, String> {
-    let path = presets_dir().join(format!("{}.json", sanitize(name)));
+    load_in(&presets_dir(), name)
+}
+
+fn load_in(dir: &Path, name: &str) -> Result<PresetData, String> {
+    let path = dir.join(format!("{}.json", sanitize(name)));
     let text =
         std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let data: PresetData =
@@ -271,7 +280,10 @@ pub fn load(name: &str) -> Result<PresetData, String> {
 
 /// Names (file stems) of all saved presets.
 pub fn list() -> Vec<String> {
-    let dir = presets_dir();
+    list_in(&presets_dir())
+}
+
+fn list_in(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -289,3 +301,7 @@ pub fn list() -> Vec<String> {
     names.sort();
     names
 }
+
+#[cfg(test)]
+#[path = "preset_tests.rs"]
+mod tests;

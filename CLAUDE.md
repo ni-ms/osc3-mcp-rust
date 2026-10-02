@@ -31,9 +31,9 @@ cargo fmt
 
 - The plugin lives in the `[lib]` (`crate-type = ["cdylib", "lib"]`); `src/main.rs` is an
   auto-detected binary that exports the standalone host via `nih_export_standalone`.
-- There is **no test suite** in this repo. Don't invent `cargo test` workflows; verify audio
-  changes by running the standalone or loading the bundle in a host (the README notes it's
-  used in FL Studio).
+- Run `cargo test --workspace --locked` for the regression suite and
+  `cargo clippy --workspace --all-targets --locked` for static checks. See `TESTING.md`
+  for coverage and manual host/GUI smoke checks before releasing.
 - Cross-compiling to Windows uses the GNU target with `x86_64-w64-mingw32-gcc` as the linker
   (configured in `Cargo.toml`).
 
@@ -58,7 +58,7 @@ locks. The GUI never keeps its own copy of param values.
 
 **Audio path** (`lib.rs` + `dsp/`): `SineSynth` owns `Arc<SineParams>` and a fixed
 `Vec<Voice>` (`NUM_VOICES` = 16). `process()` handles MIDI (voice allocation / oldest-voice
-stealing via `Voice::age`), syncs unison voice counts once per block, then per output sample
+stealing via the monotonic `Voice::age` counter), syncs unison voice counts once per block, then per output sample
 builds a `FrameParams` snapshot and sums all active voices. The DSP primitives live in `dsp/`
 (`oscillator.rs`, `filter.rs`, `envelope.rs`, `voice.rs`) and are pure `f32` math with no
 `nih_plug` dependency, each voice running `UnisonOscillator ×3 → BiquadFilter → Envelope`.

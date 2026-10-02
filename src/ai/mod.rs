@@ -13,3 +13,6 @@ pub mod chat_ui;
 pub mod llm;
 pub mod preset;
 pub mod tools;
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -95,9 +95,10 @@ impl Envelope {
         self.stage != EnvelopeStage::Idle
     }
 
-    /// How long the current note has been in its stage, used for voice-stealing
-    /// priority (oldest voice wins).
-    pub(crate) fn samples_elapsed(&self) -> u32 {
-        self.samples_elapsed
+    pub(crate) fn reset(&mut self) {
+        self.stage = EnvelopeStage::Idle;
+        self.current_level = 0.0;
+        self.samples_elapsed = 0;
+        self.release_start_level = 0.0;
     }
 }

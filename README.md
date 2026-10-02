@@ -8,6 +8,13 @@ cargo xtask bundle osc3-mcp-rust
 
 Working in fl studio v25.1.1
 
+## Tests
+
+Run `cargo test --workspace --locked` before committing. The suite covers DSP,
+plugin/MIDI processing, presets, AI transport with a local mock server, Audio Copy,
+and UI tab state. It needs no audio device or API keys. See [TESTING.md](TESTING.md)
+for coverage, test conventions, and release smoke checks.
+
 ## AI assist configuration
 
 The "AI ASSIST" and "AUDIO COPY" tabs talk to [OpenRouter](https://openrouter.ai)

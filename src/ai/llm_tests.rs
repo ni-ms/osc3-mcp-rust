@@ -1,0 +1,202 @@
+use super::*;
+use crate::tests::support::TempDir;
+#[test]
+fn config_defaults_and_legacy_json_are_compatible() {
+    let cfg: AiConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(cfg.provider, AiProvider::OpenRouter);
+    assert_eq!(cfg.model, DEFAULT_MODEL);
+    assert_eq!(cfg.ollama_url, DEFAULT_OLLAMA_URL);
+    assert_eq!(cfg.temperature, 0.7);
+    assert!(cfg.readiness_error().is_some());
+    let legacy: AiConfig =
+        serde_json::from_str(r#"{"api_key":"example","model":"vendor/model"}"#).unwrap();
+    assert!(legacy.readiness_error().is_none());
+}
+#[test]
+fn config_disk_roundtrip_and_first_launch_creation() {
+    let dir = TempDir::new();
+    let path = dir.0.join("nested/config.json");
+    let mut cfg = AiConfig::load_from(&path);
+    assert!(path.exists());
+    cfg.provider = AiProvider::Ollama;
+    cfg.ollama_model = "test-model".into();
+    cfg.temperature = 0.2;
+    cfg.save_to(&path).unwrap();
+    let loaded = AiConfig::load_from(&path);
+    assert_eq!(
+        serde_json::to_value(loaded).unwrap(),
+        serde_json::to_value(cfg).unwrap()
+    );
+}
+#[test]
+fn malformed_config_is_preserved_and_legacy_slug_is_repaired() {
+    let dir = TempDir::new();
+    let path = dir.0.join("config.json");
+    std::fs::write(&path, "bad json").unwrap();
+    assert_eq!(AiConfig::load_from(&path).model, DEFAULT_MODEL);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "bad json");
+    std::fs::write(&path, r#"{"model":"Gemini25Flash"}"#).unwrap();
+    assert_eq!(AiConfig::load_from(&path).model, DEFAULT_MODEL);
+}
+#[test]
+fn ollama_endpoint_trims_slashes_and_uses_fallback() {
+    let mut cfg = AiConfig {
+        provider: AiProvider::Ollama,
+        ..AiConfig::default()
+    };
+    for (base, expected) in [
+        (
+            " http://localhost:9999/// ",
+            "http://localhost:9999/v1/chat/completions",
+        ),
+        (" ", "http://localhost:11434/v1/chat/completions"),
+    ] {
+        cfg.ollama_url = base.into();
+        assert_eq!(cfg.chat_endpoint(), expected);
+    }
+    assert!(cfg.readiness_error().is_none());
+    cfg.ollama_model = " ".into();
+    assert!(cfg.readiness_error().is_some());
+}
+#[test]
+fn requests_have_correct_body_endpoint_and_provider_auth() {
+    let client = reqwest::Client::new();
+    let mut cfg = AiConfig {
+        api_key: " example-key ".into(),
+        ..AiConfig::default()
+    };
+    let body = json!({"model": cfg.request_model(), "messages": [], "tools": tools::tool_schema()});
+    let req = cfg.build_chat_request(&client, &body).build().unwrap();
+    assert_eq!(req.url().as_str(), OPENROUTER_URL);
+    assert_eq!(req.method(), reqwest::Method::POST);
+    assert_eq!(req.headers()["authorization"], "Bearer example-key");
+    assert_eq!(
+        serde_json::from_slice::<Value>(req.body().unwrap().as_bytes().unwrap()).unwrap(),
+        body
+    );
+    cfg.provider = AiProvider::Ollama;
+    let req = cfg.build_chat_request(&client, &body).build().unwrap();
+    assert!(!req.headers().contains_key("authorization"));
+}
+#[test]
+fn tool_arguments_accept_string_object_and_bad_input() {
+    assert_eq!(
+        parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)),
+        json!({"parameter":"attack","value":"0.5"})
+    );
+    assert_eq!(parse_arguments(&json!({"value": 3})), json!({"value": 3}));
+    for raw in [json!(null), json!("bad"), json!("")] {
+        assert_eq!(parse_arguments(&raw), json!({}));
+    }
+}
+#[test]
+fn cancelled_conversation_sends_no_request_or_events() {
+    let (mut proxy, events) = crate::ai::tests::proxy();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(run_conversation(
+        &mut proxy,
+        &SineParams::default(),
+        &AiConfig::default(),
+        vec![],
+        Arc::new(AtomicBool::new(true)),
+    ));
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+use crate::tests::support::mock_chat_server as server;
+fn conversation(responses: Vec<(u16, String)>) -> (Vec<Value>, Vec<String>, usize) {
+    let (url, worker) = server(responses);
+    let cfg = AiConfig {
+        provider: AiProvider::Ollama,
+        ollama_url: url,
+        ..AiConfig::default()
+    };
+    let (mut proxy, events) = crate::ai::tests::proxy();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(run_conversation(
+            &mut proxy,
+            &SineParams::default(),
+            &cfg,
+            vec![
+                (Role::User, "make a bass".into()),
+                (Role::Tool, "internal log".into()),
+            ],
+            Arc::new(AtomicBool::new(false)),
+        ));
+    let requests = worker.join().unwrap();
+    let mut replies = vec![];
+    let mut writes = 0;
+    for event in events.0.lock().unwrap().iter_mut() {
+        event.map(|event: &ChatEvent, _| {
+            if let ChatEvent::Receive(text) = event {
+                replies.push(text.clone());
+            }
+        });
+        event.map(|event: &vizia_plug::widgets::RawParamEvent, _| {
+            if matches!(
+                event,
+                vizia_plug::widgets::RawParamEvent::SetParameterNormalized(..)
+            ) {
+                writes += 1;
+            }
+        });
+    }
+    (requests, replies, writes)
+}
+fn reply(message: Value) -> String {
+    json!({"choices":[{"message":message}]}).to_string()
+}
+fn tool_turn() -> String {
+    reply(
+        json!({"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"set_parameter","arguments":"{\"parameter\":\"filter_cutoff\",\"value\":800}"}}]}),
+    )
+}
+#[test]
+fn conversation_executes_tool_then_returns_final_reply() {
+    let (requests, replies, writes) = conversation(vec![
+        (200, tool_turn()),
+        (
+            200,
+            reply(json!({"role":"assistant","content":"Bass ready"})),
+        ),
+    ]);
+    assert_eq!(replies, ["Bass ready"]);
+    assert_eq!(writes, 1);
+    assert_eq!(requests.len(), 2);
+    let messages = requests[0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[1]["role"], "user");
+    let tool = requests[1]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(tool["role"], "tool");
+    assert_eq!(tool["tool_call_id"], "call-1");
+    assert_eq!(
+        serde_json::from_str::<Value>(tool["content"].as_str().unwrap()).unwrap()["status"],
+        "ok"
+    );
+}
+#[test]
+fn conversation_reports_http_and_malformed_response_errors() {
+    for (status, body, expected) in [
+        (401, "unauthorized", "Unauthorized"),
+        (402, "credits", "Payment required"),
+        (429, "slow down", "Rate limited"),
+        (500, "failed", "API error"),
+        (200, "not json", "Could not parse response"),
+    ] {
+        let (_, replies, writes) = conversation(vec![(status, body.into())]);
+        assert_eq!(writes, 0);
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].contains(expected));
+    }
+}
+#[test]
+fn conversation_caps_tool_rounds_and_handles_empty_reply() {
+    let (_, replies, writes) = conversation(vec![(200, tool_turn()); MAX_ROUNDS]);
+    assert_eq!(writes, MAX_ROUNDS);
+    assert!(replies[0].contains("too many tool calls"));
+    let (_, replies, writes) = conversation(vec![(200, reply(json!({"content":" "})))]);
+    assert_eq!(writes, 0);
+    assert_eq!(replies, ["Done."]);
+}

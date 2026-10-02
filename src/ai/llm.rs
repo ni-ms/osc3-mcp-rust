@@ -119,7 +119,11 @@ impl AiConfig {
     /// present-but-unparseable file is left untouched and defaults are used, so
     /// a hand-edit with a typo isn't silently clobbered.
     pub fn load() -> Self {
-        match std::fs::read_to_string(Self::path()) {
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &std::path::Path) -> Self {
+        match std::fs::read_to_string(path) {
             Ok(text) => {
                 let mut cfg: Self = serde_json::from_str(&text).unwrap_or_default();
                 // An OpenRouter slug always contains a '/'. A bare value (e.g. a
@@ -132,17 +136,21 @@ impl AiConfig {
             }
             Err(_) => {
                 let cfg = Self::default();
-                let _ = cfg.save();
+                let _ = cfg.save_to(path);
                 cfg
             }
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let dir = crate::ai::preset::app_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create config dir: {e}"))?;
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        let dir = path.parent().ok_or("config path has no parent")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("create config dir: {e}"))?;
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize: {e}"))?;
-        std::fs::write(Self::path(), json).map_err(|e| format!("write config: {e}"))
+        std::fs::write(path, json).map_err(|e| format!("write config: {e}"))
     }
 
     /// The chat-completions URL for the active provider. Ollama's local server
@@ -175,7 +183,8 @@ impl AiConfig {
     pub fn readiness_error(&self) -> Option<String> {
         match self.provider {
             AiProvider::OpenRouter if self.api_key.trim().is_empty() => Some(
-                "Set your OpenRouter API key in the settings gear (⚙, top-right) first.".to_string(),
+                "Set your OpenRouter API key in the settings gear (⚙, top-right) first."
+                    .to_string(),
             ),
             AiProvider::Ollama if self.ollama_model.trim().is_empty() => Some(
                 "Set an Ollama model in the settings gear (⚙, top-right). Make sure Ollama is \
@@ -311,7 +320,10 @@ pub async fn run_conversation(
         };
 
         let message = payload["choices"][0]["message"].clone();
-        let tool_calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
+        let tool_calls = message["tool_calls"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let text = message["content"].as_str().unwrap_or("").to_string();
 
         if tool_calls.is_empty() {
@@ -351,3 +363,7 @@ pub async fn run_conversation(
         "Stopped after too many tool calls — try a more specific request.".to_string(),
     ));
 }
+
+#[cfg(test)]
+#[path = "llm_tests.rs"]
+mod tests;

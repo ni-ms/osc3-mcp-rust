@@ -29,10 +29,12 @@ jobs:
             libfreetype6-dev \
             libwayland-dev \
             zip
+      - name: Run workspace regression tests
+        run: cargo test --workspace --locked --verbose
+      - name: Check all workspace targets
+        run: cargo clippy --workspace --all-targets --locked
       - name: Build in release mode
-        run: cargo build --release --verbose
-      - name: Run tests
-        run: cargo test --verbose
+        run: cargo build --release --locked --verbose
       - name: Bundle osc3-mcp-rust plugin
         run: cargo xtask bundle osc3-mcp-rust
       - name: Get version from Cargo.toml

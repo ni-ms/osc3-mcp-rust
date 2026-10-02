@@ -241,8 +241,11 @@ impl Model for ChatState {
                 self.cancel.store(false, Ordering::Relaxed);
 
                 let params = self.params.clone();
-                let convo: Vec<(Role, String)> =
-                    self.messages.iter().map(|m| (m.role, m.text.clone())).collect();
+                let convo: Vec<(Role, String)> = self
+                    .messages
+                    .iter()
+                    .map(|m| (m.role, m.text.clone()))
+                    .collect();
                 let cancel = self.cancel.clone();
 
                 cx.spawn(move |proxy| {
@@ -325,4 +328,61 @@ pub fn chat_panel(cx: &mut Context, params: Arc<SineParams>) {
         .class("chat-inputrow");
     })
     .class("chat-root");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn state() -> ChatState {
+        ChatState {
+            messages: vec![greeting()],
+            input: String::new(),
+            sending: false,
+            status: String::new(),
+            params: Arc::new(SineParams::default()),
+            runtime: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    fn change(state: &mut ChatState, event: ChatEvent) {
+        let mut context = Context::new();
+        state.event(&mut EventContext::new(&mut context), &mut Event::new(event));
+    }
+    #[test]
+    fn blank_or_duplicate_send_is_ignored_without_loading_settings() {
+        let mut state = state();
+        change(&mut state, ChatEvent::EditInput("   ".into()));
+        change(&mut state, ChatEvent::Send);
+        assert_eq!(state.messages.len(), 1);
+        state.sending = true;
+        change(&mut state, ChatEvent::EditInput("hello".into()));
+        change(&mut state, ChatEvent::Send);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.input, "hello");
+    }
+    #[test]
+    fn receive_and_tool_log_update_transcript_and_clear_busy_state() {
+        let mut state = state();
+        state.sending = true;
+        state.status = "Thinking".into();
+        change(&mut state, ChatEvent::ToolLog("cutoff changed".into()));
+        change(&mut state, ChatEvent::Receive("done".into()));
+        assert!(!state.sending);
+        assert!(state.status.is_empty());
+        assert_eq!(state.messages[1].role, Role::Tool);
+        assert_eq!(state.messages[2].role, Role::Assistant);
+        assert_eq!(state.messages[2].text, "done");
+    }
+    #[test]
+    fn stop_and_clear_cancel_work_and_reset_transcript() {
+        let mut state = state();
+        state.sending = true;
+        change(&mut state, ChatEvent::Stop);
+        assert!(state.cancel.load(Ordering::Relaxed));
+        assert!(!state.sending);
+        assert_eq!(state.messages.last().unwrap().role, Role::Tool);
+        change(&mut state, ChatEvent::Clear);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].text, greeting().text);
+    }
 }

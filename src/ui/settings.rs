@@ -270,10 +270,7 @@ fn nav_item(cx: &mut Context, label: &str, section: SettingsSection) {
         .class("nav-item")
         .width(Stretch(1.0))
         .cursor(CursorIcon::Hand)
-        .toggle_class(
-            "active",
-            SettingsState::section.map(move |s| *s == section),
-        );
+        .toggle_class("active", SettingsState::section.map(move |s| *s == section));
 }
 
 /// One provider radio option (dot + title + subtitle), whole row clickable.
@@ -290,7 +287,10 @@ fn provider_radio(cx: &mut Context, title: &str, sub: &str, value: AiProvider) {
     })
     .class("radio-row")
     .cursor(CursorIcon::Hand)
-    .toggle_class("selected", SettingsState::provider.map(move |p| *p == value))
+    .toggle_class(
+        "selected",
+        SettingsState::provider.map(move |p| *p == value),
+    )
     .on_press(move |cx| cx.emit(SettingsEvent::SetProvider(value)));
 }
 
@@ -298,8 +298,18 @@ fn provider_radio(cx: &mut Context, title: &str, sub: &str, value: AiProvider) {
 fn ai_section(cx: &mut Context) {
     Label::new(cx, "AI PROVIDER").class("section-title");
     HStack::new(cx, |cx| {
-        provider_radio(cx, "OpenRouter", "Cloud API · needs a key", AiProvider::OpenRouter);
-        provider_radio(cx, "Ollama", "Local · runs on your machine", AiProvider::Ollama);
+        provider_radio(
+            cx,
+            "OpenRouter",
+            "Cloud API · needs a key",
+            AiProvider::OpenRouter,
+        );
+        provider_radio(
+            cx,
+            "Ollama",
+            "Local · runs on your machine",
+            AiProvider::Ollama,
+        );
     })
     .gap(Pixels(10.0))
     .height(Pixels(40.0));
@@ -338,8 +348,11 @@ fn ai_section(cx: &mut Context) {
                     .class("settings-input")
                     .width(Stretch(1.0))
                     .on_edit(|cx, u| cx.emit(SettingsEvent::SetOllamaUrl(u)));
-                Label::new(cx, "Default http://localhost:11434 · start it with `ollama serve`")
-                    .class("settings-hint");
+                Label::new(
+                    cx,
+                    "Default http://localhost:11434 · start it with `ollama serve`",
+                )
+                .class("settings-hint");
 
                 Label::new(cx, "Model").class("settings-sublabel");
                 Textbox::new(cx, SettingsState::ollama_model)
@@ -467,4 +480,35 @@ pub fn settings_overlay(cx: &mut Context) {
         .class("settings-overlay")
         .on_press(|cx| cx.emit(SettingsEvent::Close));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn overlay_toggle_close_and_section_selection() {
+        let cfg = AiConfig::default();
+        let mut state = SettingsState {
+            is_open: false,
+            section: SettingsSection::Ai,
+            provider: cfg.provider,
+            api_key: cfg.api_key,
+            model: cfg.model,
+            ollama_url: cfg.ollama_url,
+            ollama_model: cfg.ollama_model,
+            temperature: cfg.temperature,
+        };
+        let mut context = Context::new();
+        let mut cx = EventContext::new(&mut context);
+        state.event(&mut cx, &mut Event::new(SettingsEvent::Toggle));
+        assert!(state.is_open);
+        state.event(
+            &mut cx,
+            &mut Event::new(SettingsEvent::SelectSection(SettingsSection::About)),
+        );
+        assert_eq!(state.section, SettingsSection::About);
+        state.event(&mut cx, &mut Event::new(SettingsEvent::Close));
+        assert!(!state.is_open);
+        assert_eq!(state.temperature, 0.7);
+    }
 }

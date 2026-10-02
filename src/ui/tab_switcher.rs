@@ -199,3 +199,34 @@ macro_rules! tabs_with_width {
         vec![$(TabDefinition::new($id, $label).with_width($width)),*]
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn change(data: &mut TabSwitcherData, event: TabSwitcherEvent) {
+        let mut context = Context::new();
+        data.event(&mut EventContext::new(&mut context), &mut Event::new(event));
+    }
+    #[test]
+    fn tabs_start_on_first_and_ignore_invalid_selection() {
+        let mut data = TabSwitcherData::new(vec![
+            TabDefinition::new("osc", "Oscillator"),
+            TabDefinition::new("ai", "AI"),
+        ]);
+        assert_eq!(data.get_active_tab_index(), 0);
+        change(&mut data, TabSwitcherEvent::SetActiveTab("ai".into()));
+        assert_eq!(data.get_active_tab_index(), 1);
+        change(&mut data, TabSwitcherEvent::SetActiveTab("invalid".into()));
+        assert_eq!(data.active_tab_id, "ai");
+    }
+    #[test]
+    fn replacing_tabs_selects_first_when_active_tab_disappears() {
+        let mut data = TabSwitcherData::new(vec![TabDefinition::new("old", "Old")]);
+        change(
+            &mut data,
+            TabSwitcherEvent::SetTabs(vec![TabDefinition::new("new", "New")]),
+        );
+        assert_eq!(data.active_tab_id, "new");
+        assert_eq!(TabSwitcherData::new(vec![]).get_active_tab_index(), 0);
+    }
+}

@@ -74,7 +74,7 @@ impl SineSynth {
                     if let Some(voice) = self.voices.iter_mut().find(|v| v.is_free()) {
                         voice.note_on(note, velocity);
                     } else if let Some((oldest_idx, _)) =
-                        self.voices.iter().enumerate().min_by_key(|(_, v)| v.age())
+                        self.voices.iter().enumerate().max_by_key(|(_, v)| v.age())
                     {
                         self.voices[oldest_idx].note_on(note, velocity);
                     }
@@ -151,15 +151,20 @@ impl Plugin for SineSynth {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        while let Some(event) = context.next_event() {
-            self.handle_note_event(event);
-        }
-
+        let mut next_event = context.next_event();
         self.sync_unison_voice_counts();
 
         let mut block_peak = 0.0f32;
 
-        for channel_samples in buffer.iter_samples() {
+        for (sample_idx, channel_samples) in buffer.iter_samples().enumerate() {
+            while let Some(event) = next_event {
+                if event.timing() > sample_idx as u32 {
+                    break;
+                }
+                self.handle_note_event(event);
+                next_event = context.next_event();
+            }
+
             // Advance every smoother exactly once for this sample, then share
             // the snapshot across all voices.
             let frame = FrameParams::next(&self.params);
@@ -205,3 +210,9 @@ impl ClapPlugin for SineSynth {
 
 nih_export_clap!(SineSynth);
 nih_export_vst3!(SineSynth);
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+extern crate self as osc3_mcp_rust;

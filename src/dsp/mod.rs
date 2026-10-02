@@ -7,3 +7,5 @@ pub mod oscillator;
 pub mod voice;
 
 pub use voice::{FrameParams, Voice};
+#[cfg(test)]
+mod tests;

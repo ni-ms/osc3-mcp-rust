@@ -2828,6 +2828,7 @@ name = "osc3-mcp-rust"
 version = "0.1.17"
 dependencies = [
  "arc-swap",
+ "assert_no_alloc",
  "base64",
  "dirs",
  "nih_plug",

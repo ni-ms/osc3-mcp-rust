@@ -56,3 +56,6 @@ baseview = { path = "vendor/baseview" }
 
 [patch."https://github.com/vizia/baseview.git"]
 baseview = { path = "vendor/baseview" }
+
+[dev-dependencies]
+assert_no_alloc = { git = "https://github.com/robbert-vdh/rust-assert-no-alloc.git", branch = "feature/nested-permit-forbid", features = ["backtrace", "log"] }

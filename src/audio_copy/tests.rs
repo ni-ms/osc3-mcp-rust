@@ -1,0 +1,209 @@
+use super::{
+    analyze,
+    decode::{Clip, load_clip},
+    playback::PreviewPlayer,
+    separate::{self, Engine, Stem, StemKind},
+};
+use crate::{
+    SineParams,
+    ai::preset::PresetData,
+    tests::support::{TempDir, with_buffer},
+};
+use std::sync::Arc;
+
+fn tone(freq: f32, sr: u32, len: usize) -> Vec<f32> {
+    (0..len)
+        .map(|i| 0.5 * (std::f32::consts::TAU * freq * i as f32 / sr as f32).sin())
+        .collect()
+}
+fn clip(samples: Vec<f32>) -> Clip {
+    let duration_secs = samples.len() as f32 / 16000.0;
+    Clip {
+        samples: Arc::new(samples),
+        sample_rate: 16000,
+        name: "fixture.wav".into(),
+        duration_secs,
+    }
+}
+// Independent WAV fixture writer: does not use the encoder under test.
+fn wav(samples: &[i16], channels: u16, sr: u32) -> Vec<u8> {
+    let data_len = samples.len() as u32 * 2;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + data_len).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(channels.to_le_bytes());
+    out.extend(sr.to_le_bytes());
+    out.extend((sr * channels as u32 * 2).to_le_bytes());
+    out.extend((channels * 2).to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(data_len.to_le_bytes());
+    for s in samples {
+        out.extend(s.to_le_bytes());
+    }
+    out
+}
+#[test]
+fn decode_stereo_wav_downmixes_and_reports_metadata() {
+    let dir = TempDir::new();
+    let path = dir.0.join("stereo.wav");
+    std::fs::write(
+        &path,
+        wav(&[16384, -16384, 16384, 16384, -16384, -16384], 2, 8000),
+    )
+    .unwrap();
+    let clip = load_clip(&path).unwrap();
+    assert_eq!(clip.sample_rate, 8000);
+    assert_eq!(clip.name, "stereo.wav");
+    assert_eq!(*clip.samples, [0.0, 0.5, -0.5]);
+    assert!((clip.duration_secs - 3.0 / 8000.0).abs() < 1e-8);
+}
+#[test]
+fn decode_caps_long_clips_at_thirty_seconds() {
+    let dir = TempDir::new();
+    let path = dir.0.join("long.wav");
+    std::fs::write(&path, wav(&vec![0; 31 * 8000], 1, 8000)).unwrap();
+    let clip = load_clip(&path).unwrap();
+    assert_eq!(clip.samples.len(), 30 * 8000);
+    assert_eq!(clip.duration_secs, 30.0);
+}
+#[test]
+fn decode_missing_invalid_and_empty_files_fail_cleanly() {
+    let dir = TempDir::new();
+    let path = dir.0.join("bad.wav");
+    assert!(load_clip(&path).is_err());
+    std::fs::write(&path, b"not audio").unwrap();
+    assert!(load_clip(&path).is_err());
+    std::fs::write(&path, wav(&[], 1, 16000)).unwrap();
+    assert!(load_clip(&path).is_err());
+}
+#[test]
+fn separation_rejects_short_clips_and_prunes_silent_bands() {
+    assert!(separate::separate(Engine::Dsp, &clip(vec![0.0; 2047])).is_err());
+    let c = clip(vec![0.0; 4096]);
+    let (stems, note) = separate::separate(Engine::Dsp, &c).unwrap();
+    assert!(note.is_none());
+    assert_eq!(stems.len(), 1);
+    assert_eq!(stems[0].kind, StemKind::Full);
+    assert!(Arc::ptr_eq(&stems[0].samples, &c.samples));
+}
+#[test]
+fn tonal_separation_preserves_length_and_finds_bass() {
+    let c = clip(tone(125.0, 16000, 8192));
+    let (stems, _) = separate::separate(Engine::Dsp, &c).unwrap();
+    assert_eq!(stems[0].label, "Full mix");
+    assert!(
+        stems
+            .iter()
+            .any(|s| s.label == "Bass" && s.kind == StemKind::Harmonic)
+    );
+    for stem in stems {
+        assert_eq!(stem.sample_rate, 16000);
+        assert_eq!(stem.samples.len(), c.samples.len());
+        assert!(stem.samples.iter().all(|x| x.is_finite()));
+    }
+}
+#[test]
+fn ml_backend_falls_back_with_user_visible_reason() {
+    let (stems, note) = separate::separate(Engine::Ml, &clip(vec![0.0; 2048])).unwrap();
+    assert_eq!(stems.len(), 1);
+    assert!(note.unwrap().contains("Using DSP instead"));
+}
+#[test]
+fn local_matching_distinguishes_tonal_and_percussive_patches() {
+    let base = SineParams::default();
+    let mut stem = Stem {
+        label: "Bass".into(),
+        samples: Arc::new(tone(125.0, 16000, 8192)),
+        sample_rate: 16000,
+        kind: StemKind::Harmonic,
+    };
+    let p = analyze::match_local(&stem, &base);
+    assert_eq!(p.waveform1, "sine");
+    assert_eq!(p.frequency1, 440.0);
+    assert_eq!(p.octave3, -1);
+    assert!((p.filter_cutoff - 125.0).abs() < 30.0);
+    stem.kind = StemKind::Percussive;
+    let p = analyze::match_local(&stem, &base);
+    assert_eq!(p.waveform1, "sawtooth");
+    assert!(p.sustain <= 0.1);
+}
+#[test]
+fn local_matching_empty_silent_and_short_stems_returns_valid_patch() {
+    for samples in [vec![], vec![0.0; 16], vec![0.0; 8192]] {
+        let stem = Stem {
+            label: "empty".into(),
+            samples: Arc::new(samples),
+            sample_rate: 0,
+            kind: StemKind::Full,
+        };
+        let p = analyze::match_local(&stem, &SineParams::default());
+        assert!((80.0..=18000.0).contains(&p.filter_cutoff));
+        assert!(
+            p.attack > 0.0 && p.decay > 0.0 && p.release > 0.0 && (0.0..=1.0).contains(&p.sustain)
+        );
+        assert!(serde_json::to_value(p).is_ok());
+    }
+}
+fn mix(player: &PreviewPlayer, len: usize, sr: f32) -> Vec<Vec<f32>> {
+    let mut channels = vec![vec![0.1; len]; 2];
+    with_buffer(&mut channels, |b| player.mix_into(b, sr));
+    channels
+}
+#[test]
+fn preview_mixes_stereo_and_tracks_cursor_across_blocks() {
+    let p = PreviewPlayer::new();
+    p.set_buffer(Arc::new(vec![1.0, 0.5, -0.5]), 16000);
+    p.play();
+    let a = mix(&p, 2, 16000.0);
+    assert_eq!(a[0], a[1]);
+    assert!((a[0][0] - 1.0).abs() < 1e-6);
+    assert!((a[0][1] - 0.55).abs() < 1e-6);
+    let b = mix(&p, 2, 16000.0);
+    assert!((b[0][0] + 0.35).abs() < 1e-6);
+    assert_eq!(b[0][1], 0.1);
+    assert_eq!(mix(&p, 2, 16000.0)[0], [0.1, 0.1]);
+    p.play();
+    assert!((mix(&p, 1, 16000.0)[0][0] - 1.0).abs() < 1e-6);
+}
+#[test]
+fn preview_resamples_and_stop_preserves_existing_audio() {
+    let p = PreviewPlayer::new();
+    p.set_buffer(Arc::new(vec![0.0, 1.0]), 8000);
+    p.play();
+    let audio = mix(&p, 4, 16000.0);
+    assert_eq!(audio[0], [0.1, 0.1, 1.0, 1.0]);
+    p.stop();
+    assert_eq!(mix(&p, 2, 16000.0)[0], [0.1, 0.1]);
+}
+#[test]
+fn preview_without_samples_or_with_empty_buffer_is_safe() {
+    let p = PreviewPlayer::new();
+    p.play();
+    assert_eq!(mix(&p, 2, 44100.0)[0], [0.1, 0.1]);
+    p.set_buffer(Arc::new(vec![]), 0);
+    p.play();
+    assert_eq!(mix(&p, 2, 0.0)[0], [0.1, 0.1]);
+}
+#[test]
+fn upload_separate_match_and_preset_pipeline() {
+    let dir = TempDir::new();
+    let path = dir.0.join("tone.wav");
+    let pcm: Vec<_> = tone(125.0, 16000, 8192)
+        .iter()
+        .map(|x| (x * 32767.0) as i16)
+        .collect();
+    std::fs::write(&path, wav(&pcm, 1, 16000)).unwrap();
+    let clip = load_clip(&path).unwrap();
+    let (stems, _) = separate::separate(Engine::Dsp, &clip).unwrap();
+    let bass = stems.iter().find(|s| s.label == "Bass").unwrap();
+    let patch = analyze::match_local(bass, &SineParams::default());
+    let serialized = serde_json::to_string(&patch).unwrap();
+    let restored: PresetData = serde_json::from_str(&serialized).unwrap();
+    let mut events = vec![];
+    restored.apply(&SineParams::default(), &mut |e| events.push(e));
+    assert_eq!(events.len(), 129);
+    assert_eq!(restored.name, "AudioCopy — Bass");
+}

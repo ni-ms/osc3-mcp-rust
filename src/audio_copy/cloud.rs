@@ -109,7 +109,9 @@ pub async fn match_cloud(
             let code = resp.status();
             let detail = resp.text().await.unwrap_or_default();
             let detail = detail.chars().take(300).collect::<String>();
-            let _ = proxy.emit(AudioCopyEvent::MatchDone(format!("API error {code}: {detail}")));
+            let _ = proxy.emit(AudioCopyEvent::MatchDone(format!(
+                "API error {code}: {detail}"
+            )));
             return;
         }
 
@@ -124,7 +126,10 @@ pub async fn match_cloud(
         };
 
         let message = payload["choices"][0]["message"].clone();
-        let tool_calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
+        let tool_calls = message["tool_calls"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let text = message["content"].as_str().unwrap_or("").to_string();
 
         if tool_calls.is_empty() {
@@ -209,3 +214,7 @@ fn encode_wav_mono(samples: &[f32], in_sr: u32, out_sr: u32) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "cloud_tests.rs"]
+mod tests;
