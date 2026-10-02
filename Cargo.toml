@@ -49,3 +49,10 @@ windows_subsystem = "windows"
 
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
+
+# Share the patched Vizia fork between the standalone host and editor.
+[patch."https://github.com/RustAudio/baseview.git"]
+baseview = { path = "vendor/baseview" }
+
+[patch."https://github.com/vizia/baseview.git"]
+baseview = { path = "vendor/baseview" }

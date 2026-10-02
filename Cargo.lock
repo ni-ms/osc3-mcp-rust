@@ -434,28 +434,10 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 [[package]]
 name = "baseview"
 version = "0.1.0"
-source = "git+https://github.com/RustAudio/baseview.git?rev=579130ecb4f9f315ae52190af42f0ea46aeaa4a2#579130ecb4f9f315ae52190af42f0ea46aeaa4a2"
 dependencies = [
  "cocoa",
  "core-foundation",
- "keyboard-types 0.6.2",
- "nix 0.22.3",
- "objc",
- "raw-window-handle 0.5.2",
- "uuid 0.8.2",
- "winapi",
- "x11",
- "x11rb",
-]
-
-[[package]]
-name = "baseview"
-version = "0.1.0"
-source = "git+https://github.com/vizia/baseview.git?rev=bd7774294ebd6a4ea497e9c02655a4abd0408137#bd7774294ebd6a4ea497e9c02655a4abd0408137"
-dependencies = [
- "cocoa",
- "core-foundation",
- "keyboard-types 0.7.0",
+ "keyboard-types",
  "nix 0.22.3",
  "objc",
  "raw-window-handle 0.5.2",
@@ -2013,15 +1995,6 @@ dependencies = [
 
 [[package]]
 name = "keyboard-types"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b7668b7cff6a51fe61cdde64cd27c8a220786f399501b57ebe36f7d8112fd68"
-dependencies = [
- "bitflags 1.3.2",
-]
-
-[[package]]
-name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b750dcadc39a09dbadd74e118f6dd6598df77fa01df0cfcdc52c28dece74528a"
@@ -2312,7 +2285,7 @@ dependencies = [
  "atomic_float",
  "atomic_refcell",
  "backtrace",
- "baseview 0.1.0 (git+https://github.com/RustAudio/baseview.git?rev=579130ecb4f9f315ae52190af42f0ea46aeaa4a2)",
+ "baseview",
  "bitflags 1.3.2",
  "cfg-if",
  "clap",
@@ -4419,7 +4392,7 @@ name = "vizia_baseview"
 version = "0.3.0"
 source = "git+https://github.com/vizia/vizia?rev=c0ada337a12f3b132d8f41203f6c0eda56ef33d7#c0ada337a12f3b132d8f41203f6c0eda56ef33d7"
 dependencies = [
- "baseview 0.1.0 (git+https://github.com/vizia/baseview.git?rev=bd7774294ebd6a4ea497e9c02655a4abd0408137)",
+ "baseview",
  "gl",
  "raw-window-handle 0.5.2",
  "skia-safe",
@@ -4480,7 +4453,7 @@ version = "0.3.0"
 source = "git+https://github.com/vizia/vizia?rev=c0ada337a12f3b132d8f41203f6c0eda56ef33d7#c0ada337a12f3b132d8f41203f6c0eda56ef33d7"
 dependencies = [
  "bitflags 2.10.0",
- "keyboard-types 0.7.0",
+ "keyboard-types",
  "vizia_id",
 ]
 
