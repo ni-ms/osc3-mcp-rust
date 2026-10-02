@@ -273,6 +273,11 @@ impl<'a> Window<'a> {
 
         let window_state_ptr = Rc::into_raw(Rc::clone(&window_state));
 
+        // Notify the handler even when the initial backing scale never changes.
+        // Vizia starts with a provisional DPI value and needs this event to align
+        // the rendered controls and mouse coordinates with the actual window.
+        window_state.trigger_deferrable_event(Event::Window(crate::WindowEvent::Resized(window_info)));
+
         unsafe {
             (*ns_view).set_ivar(BASEVIEW_STATE_IVAR, window_state_ptr as *const c_void);
 

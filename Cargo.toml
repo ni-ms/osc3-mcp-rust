@@ -29,6 +29,7 @@ rustfft = "6"
 rfd = "0.15"
 arc-swap = "1"
 base64 = "0.22"
+cpal = "0.15.3"
 
 [lib]
 crate-type = ["cdylib", "lib"]

@@ -143,16 +143,18 @@ const UI_STYLESHEET: &str = r#"
         overflow: hidden;
         alignment: center;
     }
-    .counter-btn {
-        width: 22px;
+    button.counter-btn {
+        width: 24px;
         height: 22px;
+        padding: 0px;
+        border-width: 0px;
         background-color: transparent;
         color: #94A3B8;
         font-size: 14px;
         alignment: center;
         transition: background-color 120ms, color 120ms;
     }
-    .counter-btn:hover {
+    button.counter-btn:hover {
         background-color: #1E293B;
         color: #F8FAFC;
     }
@@ -165,16 +167,28 @@ const UI_STYLESHEET: &str = r#"
     }
 
     /* ---- Dropdowns ---- */
-    .dropdown-trigger {
+    button.dropdown-trigger {
         background-color: #1C2738;
         border: 1px solid #344158;
         corner-radius: 6px;
         alignment: center;
         transition: border-color 120ms;
     }
-    .dropdown-trigger:hover {
+    button.dropdown-trigger:hover, button.dropdown-trigger:active {
+        background-color: #26344B;
         border-color: #6366F1;
     }
+
+    dropdown.synth-dropdown popup {
+        background-color: #1C2738;
+        border: 1px solid #344158;
+        corner-radius: 6px;
+        z-index: 100;
+        overflow: visible;
+        height: auto;
+    }
+    .dropdown-option label { color: #CBD5E1; }
+    .dropdown-option:hover label, .dropdown-option:active label { color: #F8FAFC; }
 
     /* The popup body. vizia_plug's base theme sets a light `:root` color, so the
        option labels MUST set their own colour explicitly or they render as dark
@@ -187,7 +201,7 @@ const UI_STYLESHEET: &str = r#"
         padding: 4px;
         gap: 2px;
     }
-    .dropdown-option {
+    button.dropdown-option {
         background-color: transparent;
         color: #CBD5E1;
         corner-radius: 4px;
@@ -195,7 +209,7 @@ const UI_STYLESHEET: &str = r#"
         alignment: center;
         transition: background-color 120ms, color 120ms;
     }
-    .dropdown-option:hover {
+    button.dropdown-option:hover, button.dropdown-option:active {
         background-color: #6366F1;
         color: #F8FAFC;
     }
@@ -250,16 +264,20 @@ where
     VStack::new(cx, |cx| {
         Label::new(cx, "OCTAVE").class("knob-label");
         HStack::new(cx, |cx| {
-            Button::new(cx, |cx| Label::new(cx, "−"))
-                .class("counter-btn")
-                .cursor(CursorIcon::Hand)
-                .on_press({
-                    let params = params.clone();
-                    move |cx| {
-                        let p = params.get(cx);
-                        adjust_octave(cx, &p, octave_map, -1);
-                    }
-                });
+            Button::new(cx, |cx| {
+                Label::new(cx, "−")
+                    .color(ColorPalette::TEXT_HIGH)
+                    .font_size(14.0)
+            })
+            .class("counter-btn")
+            .cursor(CursorIcon::Hand)
+            .on_press({
+                let params = params.clone();
+                move |cx| {
+                    let p = params.get(cx);
+                    adjust_octave(cx, &p, octave_map, -1);
+                }
+            });
 
             Label::new(
                 cx,
@@ -274,17 +292,22 @@ where
             )
             .class("counter-value");
 
-            Button::new(cx, |cx| Label::new(cx, "+"))
-                .class("counter-btn")
-                .cursor(CursorIcon::Hand)
-                .on_press({
-                    let params = params.clone();
-                    move |cx| {
-                        let p = params.get(cx);
-                        adjust_octave(cx, &p, octave_map, 1);
-                    }
-                });
+            Button::new(cx, |cx| {
+                Label::new(cx, "+")
+                    .color(ColorPalette::TEXT_HIGH)
+                    .font_size(14.0)
+            })
+            .class("counter-btn")
+            .cursor(CursorIcon::Hand)
+            .on_press({
+                let params = params.clone();
+                move |cx| {
+                    let p = params.get(cx);
+                    adjust_octave(cx, &p, octave_map, 1);
+                }
+            });
         })
+        .width(Pixels(84.0))
         .height(Pixels(24.0))
         .class("octave-counter");
     })
@@ -356,9 +379,12 @@ where
                         });
                 }
             })
-            .class("dropdown-list");
+            .class("dropdown-list")
+            .height(Auto);
         },
     )
+    .class("synth-dropdown")
+    .show_arrow(false)
     .placement(Placement::Bottom)
 }
 
@@ -428,9 +454,12 @@ where
                         });
                 }
             })
-            .class("dropdown-list");
+            .class("dropdown-list")
+            .height(Auto);
         },
     )
+    .class("synth-dropdown")
+    .show_arrow(false)
     .placement(Placement::Bottom)
 }
 
@@ -615,33 +644,31 @@ pub(crate) fn create(
             TabSwitcher::new(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
                     "oscillators" => {
-                        ScrollView::new(cx, |cx| {
-                            VStack::new(cx, |cx| {
-                                create_osc_section(
-                                    cx,
-                                    "OSCILLATOR 1",
-                                    ColorPalette::OSC1_ACCENT,
-                                    ACCENT_OSC1,
-                                    |p| &p.osc1,
-                                );
-                                create_osc_section(
-                                    cx,
-                                    "OSCILLATOR 2",
-                                    ColorPalette::OSC2_ACCENT,
-                                    ACCENT_OSC2,
-                                    |p| &p.osc2,
-                                );
-                                create_osc_section(
-                                    cx,
-                                    "OSCILLATOR 3",
-                                    ColorPalette::OSC3_ACCENT,
-                                    ACCENT_OSC3,
-                                    |p| &p.osc3,
-                                );
-                            })
-                            .gap(Pixels(12.0))
-                            .height(Auto);
-                        });
+                        VStack::new(cx, |cx| {
+                            create_osc_section(
+                                cx,
+                                "OSCILLATOR 1",
+                                ColorPalette::OSC1_ACCENT,
+                                ACCENT_OSC1,
+                                |p| &p.osc1,
+                            );
+                            create_osc_section(
+                                cx,
+                                "OSCILLATOR 2",
+                                ColorPalette::OSC2_ACCENT,
+                                ACCENT_OSC2,
+                                |p| &p.osc2,
+                            );
+                            create_osc_section(
+                                cx,
+                                "OSCILLATOR 3",
+                                ColorPalette::OSC3_ACCENT,
+                                ACCENT_OSC3,
+                                |p| &p.osc3,
+                            );
+                        })
+                        .gap(Pixels(12.0))
+                        .height(Auto);
                     }
                     "filters_fx" => {
                         VStack::new(cx, |cx| {

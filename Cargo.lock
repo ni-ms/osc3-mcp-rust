@@ -2830,6 +2830,7 @@ dependencies = [
  "arc-swap",
  "assert_no_alloc",
  "base64",
+ "cpal",
  "dirs",
  "nih_plug",
  "reqwest",
