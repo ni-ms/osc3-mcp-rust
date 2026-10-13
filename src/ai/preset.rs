@@ -6,7 +6,7 @@
 //! back by emitting [`RawParamEvent`]s.
 
 use crate::SineParams;
-use crate::ai::bridge::{ParameterWrite, emit_set, id_to_mode, id_to_wave, mode_to_id, wave_to_id};
+use crate::parameter_access::{ParameterId, ParameterValue, ParameterWrite};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -100,139 +100,122 @@ pub struct PresetData {
     pub filter_release: f32,
 }
 
-impl PresetData {
-    /// Read the live parameter values into a snapshot.
-    pub fn capture(p: &SineParams) -> Self {
-        Self {
-            name: String::new(),
-            schema_version: SCHEMA_VERSION,
+// The flat serialized DTO remains the saved-format compatibility boundary.
+// This is its sole field-to-catalog adapter; capture and complete application
+// share the same order instead of maintaining independent host-field mappings.
+macro_rules! preset_adapter {
+    ($($field:ident: $id:ident => $kind:ident),+ $(,)?) => {
+        impl PresetData {
+            /// Read effective live values, including host modulation, into the
+            /// historical flat snapshot. This is not a simultaneous host read.
+            pub fn capture(p: &SineParams) -> Self {
+                Self {
+                    name: String::new(),
+                    schema_version: SCHEMA_VERSION,
+                    $($field: preset_adapter!(@read $kind p, ParameterId::$id),)+
+                }
+            }
 
-            waveform1: wave_to_id(p.osc1.waveform.value()).into(),
-            frequency1: p.osc1.frequency.value(),
-            detune1: p.osc1.detune.value(),
-            phase1: p.osc1.phase.value(),
-            gain1: p.osc1.gain.value(),
-            octave1: p.osc1.octave.value(),
-            unison_voices1: p.osc1.unison_voices.value(),
-            unison_detune1: p.osc1.unison_detune.value(),
-            unison_blend1: p.osc1.unison_blend.value(),
-            unison_volume1: p.osc1.unison_volume.value(),
+            /// Validate the entire preset before emitting the existing
+            /// Begin/Set/End host gestures in historical application order.
+            pub fn apply(
+                &self,
+                p: &SineParams,
+                emit: &mut impl FnMut(RawParamEvent),
+            ) -> Result<(), String> {
+                let writes = self.writes(p)?;
+                for write in writes {
+                    write.emit(p, emit)?;
+                }
+                Ok(())
+            }
 
-            waveform2: wave_to_id(p.osc2.waveform.value()).into(),
-            frequency2: p.osc2.frequency.value(),
-            detune2: p.osc2.detune.value(),
-            phase2: p.osc2.phase.value(),
-            gain2: p.osc2.gain.value(),
-            octave2: p.osc2.octave.value(),
-            unison_voices2: p.osc2.unison_voices.value(),
-            unison_detune2: p.osc2.unison_detune.value(),
-            unison_blend2: p.osc2.unison_blend.value(),
-            unison_volume2: p.osc2.unison_volume.value(),
-
-            waveform3: wave_to_id(p.osc3.waveform.value()).into(),
-            frequency3: p.osc3.frequency.value(),
-            detune3: p.osc3.detune.value(),
-            phase3: p.osc3.phase.value(),
-            gain3: p.osc3.gain.value(),
-            octave3: p.osc3.octave.value(),
-            unison_voices3: p.osc3.unison_voices.value(),
-            unison_detune3: p.osc3.unison_detune.value(),
-            unison_blend3: p.osc3.unison_blend.value(),
-            unison_volume3: p.osc3.unison_volume.value(),
-
-            filter_mode: mode_to_id(p.filter.mode.value()).into(),
-            filter_cutoff: p.filter.cutoff.value(),
-            filter_resonance: p.filter.resonance.value(),
-            filter_drive: p.filter.drive.value(),
-            filter_env_amount: p.filter.env_amount.value(),
-
-            attack: p.adsr.attack.value(),
-            decay: p.adsr.decay.value(),
-            sustain: p.adsr.sustain.value(),
-            release: p.adsr.release.value(),
-
-            filter_attack: p.filter_env.attack.value(),
-            filter_decay: p.filter_env.decay.value(),
-            filter_sustain: p.filter_env.sustain.value(),
-            filter_release: p.filter_env.release.value(),
+            pub fn writes(&self, p: &SineParams) -> Result<Vec<ParameterWrite>, String> {
+                if self.schema_version > SCHEMA_VERSION {
+                    return Err(format!(
+                        "preset '{}' uses schema version {} but this build supports up to {SCHEMA_VERSION}",
+                        self.name, self.schema_version
+                    ));
+                }
+                let mut writes = Vec::with_capacity(ParameterId::ALL.len());
+                $(writes.push(preset_adapter!(@write $kind p, ParameterId::$id, self.$field)?);)+
+                Ok(writes)
+            }
         }
-    }
-
-    /// Apply this snapshot to the live parameters by emitting `RawParamEvent`s.
-    pub fn apply(
-        &self,
-        p: &SineParams,
-        emit: &mut impl FnMut(RawParamEvent),
-    ) -> Result<(), String> {
-        // Validate the entire snapshot before the first gesture, including
-        // fields near the end that previously allowed partial invalid loads.
-        self.writes(p)?;
-        emit_set(&p.osc1.waveform, id_to_wave(&self.waveform1), emit);
-        emit_set(&p.osc1.frequency, self.frequency1, emit);
-        emit_set(&p.osc1.detune, self.detune1, emit);
-        emit_set(&p.osc1.phase, self.phase1, emit);
-        emit_set(&p.osc1.gain, self.gain1, emit);
-        emit_set(&p.osc1.octave, self.octave1, emit);
-        emit_set(&p.osc1.unison_voices, self.unison_voices1, emit);
-        emit_set(&p.osc1.unison_detune, self.unison_detune1, emit);
-        emit_set(&p.osc1.unison_blend, self.unison_blend1, emit);
-        emit_set(&p.osc1.unison_volume, self.unison_volume1, emit);
-
-        emit_set(&p.osc2.waveform, id_to_wave(&self.waveform2), emit);
-        emit_set(&p.osc2.frequency, self.frequency2, emit);
-        emit_set(&p.osc2.detune, self.detune2, emit);
-        emit_set(&p.osc2.phase, self.phase2, emit);
-        emit_set(&p.osc2.gain, self.gain2, emit);
-        emit_set(&p.osc2.octave, self.octave2, emit);
-        emit_set(&p.osc2.unison_voices, self.unison_voices2, emit);
-        emit_set(&p.osc2.unison_detune, self.unison_detune2, emit);
-        emit_set(&p.osc2.unison_blend, self.unison_blend2, emit);
-        emit_set(&p.osc2.unison_volume, self.unison_volume2, emit);
-
-        emit_set(&p.osc3.waveform, id_to_wave(&self.waveform3), emit);
-        emit_set(&p.osc3.frequency, self.frequency3, emit);
-        emit_set(&p.osc3.detune, self.detune3, emit);
-        emit_set(&p.osc3.phase, self.phase3, emit);
-        emit_set(&p.osc3.gain, self.gain3, emit);
-        emit_set(&p.osc3.octave, self.octave3, emit);
-        emit_set(&p.osc3.unison_voices, self.unison_voices3, emit);
-        emit_set(&p.osc3.unison_detune, self.unison_detune3, emit);
-        emit_set(&p.osc3.unison_blend, self.unison_blend3, emit);
-        emit_set(&p.osc3.unison_volume, self.unison_volume3, emit);
-
-        emit_set(&p.filter.mode, id_to_mode(&self.filter_mode), emit);
-        emit_set(&p.filter.cutoff, self.filter_cutoff, emit);
-        emit_set(&p.filter.resonance, self.filter_resonance, emit);
-        emit_set(&p.filter.drive, self.filter_drive, emit);
-        emit_set(&p.filter.env_amount, self.filter_env_amount, emit);
-
-        emit_set(&p.adsr.attack, self.attack, emit);
-        emit_set(&p.adsr.decay, self.decay, emit);
-        emit_set(&p.adsr.sustain, self.sustain, emit);
-        emit_set(&p.adsr.release, self.release, emit);
-
-        emit_set(&p.filter_env.attack, self.filter_attack, emit);
-        emit_set(&p.filter_env.decay, self.filter_decay, emit);
-        emit_set(&p.filter_env.sustain, self.filter_sustain, emit);
-        emit_set(&p.filter_env.release, self.filter_release, emit);
-        Ok(())
-    }
-
-    pub fn writes(&self, p: &SineParams) -> Result<Vec<ParameterWrite>, String> {
-        if self.schema_version > SCHEMA_VERSION {
-            return Err(format!(
-                "preset '{}' uses schema version {} but this build supports up to {SCHEMA_VERSION}",
-                self.name, self.schema_version
-            ));
+    };
+    (@write float $p:ident, $id:expr, $value:expr) => {
+        ParameterWrite::from_value($p, $id, ParameterValue::Float($value))
+    };
+    (@write int $p:ident, $id:expr, $value:expr) => {
+        ParameterWrite::from_value($p, $id, ParameterValue::Int($value))
+    };
+    (@write enum $p:ident, $id:expr, $value:expr) => {
+        ParameterWrite::new($p, $id.descriptor().name, &serde_json::json!($value))
+    };
+    (@read float $p:ident, $id:expr) => {
+        match $id.read_effective($p) {
+            ParameterValue::Float(value) => value,
+            _ => unreachable!("preset float field mapped to a different catalog type"),
         }
-        let value = serde_json::to_value(self).map_err(|e| format!("serialize preset: {e}"))?;
-        let object = value.as_object().ok_or("expected complete preset object")?;
-        object
-            .iter()
-            .filter(|(name, _)| !["name", "schema_version"].contains(&name.as_str()))
-            .map(|(name, value)| ParameterWrite::new(p, name, value))
-            .collect()
-    }
+    };
+    (@read int $p:ident, $id:expr) => {
+        match $id.read_effective($p) {
+            ParameterValue::Int(value) => value,
+            _ => unreachable!("preset integer field mapped to a different catalog type"),
+        }
+    };
+    (@read enum $p:ident, $id:expr) => {
+        match $id.read_effective($p).to_json() {
+            serde_json::Value::String(value) => value,
+            _ => unreachable!("preset enum field mapped to a different catalog type"),
+        }
+    };
+}
+
+preset_adapter! {
+    waveform1: Waveform1 => enum,
+    frequency1: Frequency1 => float,
+    detune1: Detune1 => float,
+    phase1: Phase1 => float,
+    gain1: Gain1 => float,
+    octave1: Octave1 => int,
+    unison_voices1: UnisonVoices1 => int,
+    unison_detune1: UnisonDetune1 => float,
+    unison_blend1: UnisonBlend1 => float,
+    unison_volume1: UnisonVolume1 => float,
+    waveform2: Waveform2 => enum,
+    frequency2: Frequency2 => float,
+    detune2: Detune2 => float,
+    phase2: Phase2 => float,
+    gain2: Gain2 => float,
+    octave2: Octave2 => int,
+    unison_voices2: UnisonVoices2 => int,
+    unison_detune2: UnisonDetune2 => float,
+    unison_blend2: UnisonBlend2 => float,
+    unison_volume2: UnisonVolume2 => float,
+    waveform3: Waveform3 => enum,
+    frequency3: Frequency3 => float,
+    detune3: Detune3 => float,
+    phase3: Phase3 => float,
+    gain3: Gain3 => float,
+    octave3: Octave3 => int,
+    unison_voices3: UnisonVoices3 => int,
+    unison_detune3: UnisonDetune3 => float,
+    unison_blend3: UnisonBlend3 => float,
+    unison_volume3: UnisonVolume3 => float,
+    filter_mode: FilterMode => enum,
+    filter_cutoff: FilterCutoff => float,
+    filter_resonance: FilterResonance => float,
+    filter_drive: FilterDrive => float,
+    filter_env_amount: FilterEnvAmount => float,
+    attack: Attack => float,
+    decay: Decay => float,
+    sustain: Sustain => float,
+    release: Release => float,
+    filter_attack: FilterAttack => float,
+    filter_decay: FilterDecay => float,
+    filter_sustain: FilterSustain => float,
+    filter_release: FilterRelease => float,
 }
 
 // --- Disk storage -----------------------------------------------------------

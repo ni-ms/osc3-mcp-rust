@@ -26,7 +26,7 @@ needs the usual Rust dependencies and platform libraries used by the application
 | DSP | ADSR timing and release, waveform phase/frequency, oscillator reset, unison bounds and normalization, filter frequency responses and stability, velocity, monotonic voice age, filter-envelope modulation, shared parameter smoothing |
 | Host integration | CLAP/VST3 identity, stereo layout, all 43 stable parameter IDs, initialization at multiple sample rates, silence, MIDI rendering and sample offsets, release, choke, reset, voice stealing, polyphony overflow, block-size consistency |
 | Real-time path | Fresh callback threads, replacement near EOF, rapid Play/Stop/Play, rate changes, full SPSC queues and control-side reclamation; allocation/deallocation guard around actual `process`, including voice stealing and preview playback; peak publication and decay |
-| AI and presets | Every parameter maps to a distinct Begin/Set/End host gesture, range clamping, numeric strings, invalid arguments, enum aliases, capture/apply consistency, disk roundtrip, filename sanitization, legacy schema defaults, future/malformed preset rejection |
+| AI and presets | Independent canonical catalogue routing, host-derived tool metadata, original ranges/defaults/groups/units/smoothing/conversions, extreme integer clamping and ordered preset batches; every parameter maps to a distinct Begin/Set/End host gesture, range clamping, numeric strings, invalid arguments, enum aliases, capture/apply consistency, disk roundtrip, filename sanitization, legacy schema defaults, future/malformed preset rejection |
 | AI transport | Provider settings/defaults, config migration and persistence, endpoints, authentication and JSON bodies, argument parsing, cancellation, mocked multi-round chat/tool execution, API errors, malformed responses, round cap, inline WAV upload and cloud matching |
 | Audio Copy | Stereo WAV downmix, metadata, 30-second limit, decode errors, separation length and bass detection, silent-band pruning, ML fallback, local timbre matching, preview mixing/resampling/stop/replay, decode → separate → match → serialize/apply workflow |
 | UI models | Identified cancel/restart and reversed completion, upload generations, root-model retention through real view construction/removal, shutdown rejection, settings overlay navigation, chat busy/transcript/cancellation state, Audio Copy load/completion/error/cancel state and invalid stem indices |
@@ -147,6 +147,38 @@ to create an OpenGL context inside the sandbox; with desktop access it reached
 editor/stylesheet initialization. The unbundled executable was not exposed to the
 available UI automation, so no visual interaction or native-dialog check is claimed.
 The test process was closed. DAW/device checks and sustained load remain external.
+
+## P11 canonical access verification
+
+At the clean starting revision `5c5569b`, 131 tests and formatting passed. P11 adds
+13 regressions; final checks passed **144 tests** (128 library, 3 standalone,
+13 integration), formatting and diff whitespace. Clippy completed with existing
+warnings. HTTP tests used only local scripted mock servers.
+
+`src/parameter_access.rs` is the control-side catalogue and typed host adapter.
+Host definitions in `src/params.rs` remain authoritative and unchanged. Preset
+capture/application and tool writes use the same mapping; the explicit flat preset
+DTO retains all names and legacy defaults. `src/ai/bridge.rs` only adapts the AI
+state JSON shape and delegates older test entry points. The three one-shot GUI
+actions use the neutral gesture helper; continuous knob gestures and DSP remain
+unchanged. No catalogue/JSON lookup is used by audio processing.
+
+Expected IDs, names, defaults, ranges, groups, units, smoothing and value conversions
+in `src/parameter_access_tests.rs` are independent of the catalogue. Every parameter
+also has a distinct nondefault read/capture/write/readback check. Static historical
+preset/gesture and audio fixtures remain unchanged; do not derive their expected
+values from the catalogue. Tool schema tests verify exact saved-format names,
+actual host numeric bounds and enum aliases. Queued/direct preset gestures are
+compared in full historical order.
+
+Integer input is clamped to the host's actual range before NIH-plug normalization:
+its intermediate i32 subtraction otherwise overflowed for representable extremes.
+Numeric integers still round nearest/ties-away; integer strings remain integer-only,
+and values outside i32 are rejected. The regression exercises both extremes on
+all six integer controls, with balanced gestures and explicit expected host IDs.
+
+P11 does not expand the host guarantees above. Real DAW recall/automation and visual
+GUI/provider smoke checks remain unverified; no release or publication was made.
 
 ## Manual smoke checks
 

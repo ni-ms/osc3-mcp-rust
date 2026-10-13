@@ -1,5 +1,281 @@
 use super::*;
 use crate::tests::support::TempDir;
+use nih_plug::prelude::Params;
+
+// The historical preset application order is an independent contract, rather
+// than an expected value constructed from the new parameter catalog.
+const PRESET_HOST_ORDER: [&str; 43] = [
+    "osc1_waveform",
+    "osc1_freq",
+    "osc1_detune",
+    "osc1_phase",
+    "osc1_gain",
+    "osc1_octave",
+    "osc1_unison_voices",
+    "osc1_unison_detune",
+    "osc1_unison_blend",
+    "osc1_unison_volume",
+    "osc2_waveform",
+    "osc2_freq",
+    "osc2_detune",
+    "osc2_phase",
+    "osc2_gain",
+    "osc2_octave",
+    "osc2_unison_voices",
+    "osc2_unison_detune",
+    "osc2_unison_blend",
+    "osc2_unison_volume",
+    "osc3_waveform",
+    "osc3_freq",
+    "osc3_detune",
+    "osc3_phase",
+    "osc3_gain",
+    "osc3_octave",
+    "osc3_unison_voices",
+    "osc3_unison_detune",
+    "osc3_unison_blend",
+    "osc3_unison_volume",
+    "filter_mode",
+    "filter_cutoff",
+    "filter_resonance",
+    "filter_drive",
+    "filter_env_amount",
+    "attack",
+    "decay",
+    "sustain",
+    "release",
+    "fenv_attack",
+    "fenv_decay",
+    "fenv_sustain",
+    "fenv_release",
+];
+
+fn gesture_trace(params: &SineParams, events: &[RawParamEvent]) -> Vec<(String, f32)> {
+    assert_eq!(events.len(), 43 * 3);
+    let ids = params.param_map();
+    events
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|gesture| {
+            let (
+                RawParamEvent::BeginSetParameter(begin),
+                RawParamEvent::SetParameterNormalized(set, normalized),
+                RawParamEvent::EndSetParameter(end),
+            ) = (&gesture[0], &gesture[1], &gesture[2])
+            else {
+                panic!("unbalanced preset gesture");
+            };
+            assert_eq!(begin, set);
+            assert_eq!(set, end);
+            let (id, _, _) = ids.iter().find(|(_, pointer, _)| pointer == set).unwrap();
+            (id.clone(), *normalized)
+        })
+        .collect()
+}
+
+#[test]
+fn preset_application_keeps_historical_host_gesture_order() {
+    let params = SineParams::default();
+    for text in [
+        include_str!("../../tests/fixtures/preset-v2-pluck.json"),
+        include_str!("../../tests/fixtures/preset-v1-bass.json"),
+        include_str!("../../tests/fixtures/preset-unversioned-bass.json"),
+    ] {
+        let data: PresetData = serde_json::from_str(text).unwrap();
+        let mut events = Vec::new();
+        data.apply(&params, &mut |event| events.push(event))
+            .unwrap();
+        let trace = gesture_trace(&params, &events);
+        assert_eq!(
+            trace.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            PRESET_HOST_ORDER
+        );
+    }
+}
+
+#[test]
+fn queued_preset_writes_match_direct_application_order_and_values() {
+    let params = SineParams::default();
+    for text in [
+        include_str!("../../tests/fixtures/preset-v2-pluck.json"),
+        include_str!("../../tests/fixtures/preset-v1-bass.json"),
+        include_str!("../../tests/fixtures/preset-unversioned-bass.json"),
+    ] {
+        let data: PresetData = serde_json::from_str(text).unwrap();
+        let mut direct = Vec::new();
+        data.apply(&params, &mut |event| direct.push(event))
+            .unwrap();
+        let mut queued = Vec::new();
+        for write in data.writes(&params).unwrap() {
+            write
+                .emit(&params, &mut |event| queued.push(event))
+                .unwrap();
+        }
+        // Previously the queued path iterated an alphabetical JSON map while
+        // direct preset loads emitted oscillator/filter/envelope order.
+        assert_eq!(
+            gesture_trace(&params, &queued),
+            gesture_trace(&params, &direct)
+        );
+    }
+}
+
+#[test]
+fn nondefault_capture_preserves_every_flat_field_and_reads_values_not_smoothers() {
+    use crate::{FilterMode, Waveform};
+    use nih_plug::prelude::{EnumParam, FloatParam, FloatRange, IntParam, IntRange};
+
+    let mut expected: PresetData =
+        serde_json::from_str(include_str!("../../tests/fixtures/preset-v2-pluck.json")).unwrap();
+    expected.name.clear();
+    let mut params = SineParams::default();
+    // Set the public parameters' initial atomic values. Independently list the
+    // DTO/host mapping so a wrong catalog or adapter entry cannot define both
+    // sides of the assertion. A different smoother value detects accidental
+    // migration from effective atomics to DSP smoother state.
+    macro_rules! floats {
+        ($($group:ident.$param:ident => $field:ident),+ $(,)?) => {
+            $(params.$group.$param = FloatParam::new(
+                "fixture",
+                expected.$field,
+                FloatRange::Linear { min: -20_000.0, max: 20_000.0 },
+            );
+            params.$group.$param.smoothed.reset(-1234.0);)+
+        };
+    }
+    floats! {
+        osc1.frequency => frequency1,
+        osc1.detune => detune1,
+        osc1.phase => phase1,
+        osc1.gain => gain1,
+        osc1.unison_detune => unison_detune1,
+        osc1.unison_blend => unison_blend1,
+        osc1.unison_volume => unison_volume1,
+        osc2.frequency => frequency2,
+        osc2.detune => detune2,
+        osc2.phase => phase2,
+        osc2.gain => gain2,
+        osc2.unison_detune => unison_detune2,
+        osc2.unison_blend => unison_blend2,
+        osc2.unison_volume => unison_volume2,
+        osc3.frequency => frequency3,
+        osc3.detune => detune3,
+        osc3.phase => phase3,
+        osc3.gain => gain3,
+        osc3.unison_detune => unison_detune3,
+        osc3.unison_blend => unison_blend3,
+        osc3.unison_volume => unison_volume3,
+        filter.cutoff => filter_cutoff,
+        filter.resonance => filter_resonance,
+        filter.drive => filter_drive,
+        filter.env_amount => filter_env_amount,
+        adsr.attack => attack,
+        adsr.decay => decay,
+        adsr.sustain => sustain,
+        adsr.release => release,
+        filter_env.attack => filter_attack,
+        filter_env.decay => filter_decay,
+        filter_env.sustain => filter_sustain,
+        filter_env.release => filter_release,
+    }
+    macro_rules! integers {
+        ($($group:ident.$param:ident => $field:ident),+ $(,)?) => {
+            $(params.$group.$param = IntParam::new(
+                "fixture", expected.$field, IntRange::Linear { min: -100, max: 100 },
+            );)+
+        };
+    }
+    integers! {
+        osc1.octave => octave1,
+        osc1.unison_voices => unison_voices1,
+        osc2.octave => octave2,
+        osc2.unison_voices => unison_voices2,
+        osc3.octave => octave3,
+        osc3.unison_voices => unison_voices3,
+    }
+    let waveform = |name: &str| match name {
+        "sine" => Waveform::Sine,
+        "square" => Waveform::Square,
+        "triangle" => Waveform::Triangle,
+        "sawtooth" => Waveform::Sawtooth,
+        _ => panic!("invalid fixture waveform"),
+    };
+    params.osc1.waveform = EnumParam::new("fixture", waveform(&expected.waveform1));
+    params.osc2.waveform = EnumParam::new("fixture", waveform(&expected.waveform2));
+    params.osc3.waveform = EnumParam::new("fixture", waveform(&expected.waveform3));
+    params.filter.mode = EnumParam::new(
+        "fixture",
+        match expected.filter_mode.as_str() {
+            "lowpass" => FilterMode::LowPass,
+            "highpass" => FilterMode::HighPass,
+            "bandpass" => FilterMode::BandPass,
+            "notch" => FilterMode::Notch,
+            _ => panic!("invalid fixture filter mode"),
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(PresetData::capture(&params)).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
+fn preset_enum_aliases_use_the_same_validated_values_as_individual_writes() {
+    use crate::{FilterMode, Waveform};
+    use nih_plug::prelude::Param;
+
+    let params = SineParams::default();
+    for (alias, waveform) in [
+        (" sine ", Waveform::Sine),
+        ("SIN", Waveform::Sine),
+        ("square", Waveform::Square),
+        ("sqr", Waveform::Square),
+        ("triangle", Waveform::Triangle),
+        ("TRI", Waveform::Triangle),
+        ("sawtooth", Waveform::Sawtooth),
+        (" saw ", Waveform::Sawtooth),
+    ] {
+        let mut data = PresetData::capture(&params);
+        data.waveform1 = alias.into();
+        data.waveform2 = alias.into();
+        data.waveform3 = alias.into();
+        let mut events = Vec::new();
+        data.apply(&params, &mut |event| events.push(event))
+            .unwrap();
+        let trace = gesture_trace(&params, &events);
+        for (host_id, param) in [
+            ("osc1_waveform", &params.osc1.waveform),
+            ("osc2_waveform", &params.osc2.waveform),
+            ("osc3_waveform", &params.osc3.waveform),
+        ] {
+            let (_, observed) = trace.iter().find(|(id, _)| id == host_id).unwrap();
+            assert_eq!(*observed, param.preview_normalized(waveform), "{alias}");
+        }
+    }
+    for (alias, mode) in [
+        ("lowpass", FilterMode::LowPass),
+        ("LP", FilterMode::LowPass),
+        (" high-pass ", FilterMode::HighPass),
+        ("hp", FilterMode::HighPass),
+        ("band_pass", FilterMode::BandPass),
+        ("BP", FilterMode::BandPass),
+        ("Notch", FilterMode::Notch),
+    ] {
+        let mut data = PresetData::capture(&params);
+        data.filter_mode = alias.into();
+        let mut events = Vec::new();
+        data.apply(&params, &mut |event| events.push(event))
+            .unwrap();
+        let trace = gesture_trace(&params, &events);
+        let (_, observed) = trace.iter().find(|(id, _)| id == "filter_mode").unwrap();
+        assert_eq!(
+            *observed,
+            params.filter.mode.preview_normalized(mode),
+            "{alias}"
+        );
+    }
+}
 #[test]
 fn disk_save_load_list_roundtrip_and_sorted_names() {
     let dir = TempDir::new();

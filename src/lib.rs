@@ -8,6 +8,7 @@ mod ai;
 mod audio_copy;
 mod dsp;
 mod jobs;
+mod parameter_access;
 mod params;
 mod ui;
 

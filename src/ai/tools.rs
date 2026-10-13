@@ -4,6 +4,7 @@
 use crate::SineParams;
 use crate::ai::{bridge, preset};
 use crate::jobs::JobTicket;
+use crate::parameter_access::{CATALOG, ParameterKind, ParameterWrite};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,6 +18,9 @@ use crate::audio_copy::ui::AudioCopyEvent;
 /// The tool schema sent to OpenRouter under `tools: [{ type: "function", ... }]`
 /// (the OpenAI function-calling format).
 pub fn tool_schema() -> Value {
+    let params = SineParams::default();
+    let parameter_names: Vec<_> = CATALOG.iter().map(|entry| entry.name).collect();
+    let set_description = parameter_description(&params);
     json!([
         {
             "type": "function",
@@ -30,24 +34,11 @@ pub fn tool_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "set_parameter",
-                "description": concat!(
-                    "Set one synth parameter. Call repeatedly to design a sound. Valid names and ranges:\n",
-                    "  Oscillators (N = 1, 2, 3): waveformN (sine|square|triangle|sawtooth), ",
-                    "frequencyN (20-20000 Hz), detuneN (-100..100 cents), phaseN (0..1), ",
-                    "gainN (linear 0.015..1.0), octaveN (-4..4), unison_voicesN (1..8), ",
-                    "unison_detuneN (0..50 cents), unison_blendN (0..1), unison_volumeN (0..1).\n",
-                    "  Filter: filter_mode (lowpass|highpass|bandpass|notch), filter_cutoff (20-20000 Hz), ",
-                    "filter_resonance (0..1), filter_drive (1..5), filter_env_amount (-8..8 octaves, ",
-                    "how far the filter envelope sweeps the cutoff; 0 = static).\n",
-                    "  Amp envelope: attack/decay (0.001..5 s), sustain (0..1), release (0.001..10 s).\n",
-                    "  Filter envelope: filter_attack/filter_decay (0.001..5 s), filter_sustain (0..1), ",
-                    "filter_release (0.001..10 s). For a classic filter sweep set a positive ",
-                    "filter_env_amount and a slow filter_attack."
-                ),
+                "description": set_description,
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "parameter": { "type": "string", "description": "Exact parameter name, e.g. 'filter_cutoff'." },
+                        "parameter": { "type": "string", "enum": parameter_names, "description": "Exact parameter name, e.g. 'filter_cutoff'." },
                         "value": { "type": "string", "description": "Value: a waveform/mode name for those params, otherwise a number." }
                     },
                     "required": ["parameter", "value"]
@@ -87,6 +78,53 @@ pub fn tool_schema() -> Value {
             }
         }
     ])
+}
+
+/// Tool units describe plain synth values, rather than UI display conversions.
+/// Numeric bounds come from the same host parameters that clamp and normalize
+/// writes; the catalog supplies names, enum vocabulary and musical meaning.
+fn parameter_description(params: &SineParams) -> String {
+    let mut description = String::from(
+        "Set one synth parameter. Call repeatedly to design a sound. Valid names and plain-value ranges:\n",
+    );
+    for entry in &CATALOG {
+        let metadata = entry.metadata(params);
+        let range = match metadata.kind {
+            ParameterKind::Float => format!(
+                "{}..{} {}",
+                metadata.min.expect("float minimum") as f32,
+                metadata.max.expect("float maximum") as f32,
+                entry.unit,
+            ),
+            ParameterKind::Integer => format!(
+                "{:.0}..{:.0} {}",
+                metadata.min.expect("integer minimum"),
+                metadata.max.expect("integer maximum"),
+                entry.unit,
+            ),
+            ParameterKind::Waveform | ParameterKind::FilterMode => metadata.choices.join("|"),
+        };
+        description.push_str(&format!(
+            "  {} ({}): {}; default {}",
+            entry.name,
+            range.trim(),
+            entry.description,
+            metadata.default,
+        ));
+        if !metadata.aliases.is_empty() {
+            let aliases: Vec<_> = metadata
+                .aliases
+                .iter()
+                .map(|(alias, canonical)| format!("{alias}={canonical}"))
+                .collect();
+            description.push_str(&format!("; aliases: {}", aliases.join(", ")));
+        }
+        description.push('\n');
+    }
+    description.push_str(
+        "For a classic filter sweep set a positive filter_env_amount and a slow filter_attack.",
+    );
+    description
 }
 
 /// This is a control-side observation deadline, not a host scheduling promise.
@@ -152,7 +190,7 @@ impl CommandOutcome {
 /// the worker separately observes live parameter values before reporting apply.
 pub struct CommandRequest {
     pub ticket: JobTicket,
-    writes: Vec<bridge::ParameterWrite>,
+    writes: Vec<ParameterWrite>,
     deadline: Instant,
     reply: Mutex<Option<oneshot::Sender<CommandOutcome>>>,
 }
@@ -160,7 +198,7 @@ pub struct CommandRequest {
 impl CommandRequest {
     fn new(
         ticket: &JobTicket,
-        writes: Vec<bridge::ParameterWrite>,
+        writes: Vec<ParameterWrite>,
     ) -> (Arc<Self>, oneshot::Receiver<CommandOutcome>) {
         let (reply, receiver) = oneshot::channel();
         (
@@ -197,7 +235,7 @@ impl CommandRequest {
                 let writes: Result<Vec<_>, _> = self
                     .writes
                     .iter()
-                    .map(|write| bridge::ParameterWrite::new(params, &write.name, &write.value))
+                    .map(|write| ParameterWrite::new(params, write.name(), write.value()))
                     .collect();
                 let writes = match writes {
                     Ok(writes) => writes,
@@ -318,7 +356,7 @@ pub(crate) async fn bounded<T>(
 async fn apply_writes(
     proxy: &mut ContextProxy,
     params: &SineParams,
-    writes: Vec<bridge::ParameterWrite>,
+    writes: Vec<ParameterWrite>,
     ticket: &JobTicket,
     target: CommandTarget,
 ) -> CommandOutcome {
@@ -332,7 +370,7 @@ async fn apply_writes(
 async fn apply_writes_observed(
     proxy: &mut ContextProxy,
     _params: &SineParams,
-    writes: Vec<bridge::ParameterWrite>,
+    writes: Vec<ParameterWrite>,
     ticket: &JobTicket,
     target: CommandTarget,
     observed: impl Fn() -> bool,
@@ -432,11 +470,7 @@ impl<'a> ToolExecutor<'a> {
         }
     }
 
-    async fn apply(
-        &self,
-        proxy: &mut ContextProxy,
-        writes: Vec<bridge::ParameterWrite>,
-    ) -> CommandOutcome {
+    async fn apply(&self, proxy: &mut ContextProxy, writes: Vec<ParameterWrite>) -> CommandOutcome {
         #[cfg(test)]
         if let Some(observe) = &self.observe {
             let expected = writes.clone();
@@ -450,7 +484,7 @@ impl<'a> ToolExecutor<'a> {
                     let state = serde_json::to_value(observe()).unwrap();
                     expected
                         .iter()
-                        .all(|write| write.matches_value(self.params, &state[&write.name]))
+                        .all(|write| write.matches_value(self.params, &state[write.name()]))
                 },
             )
             .await;
@@ -498,7 +532,7 @@ impl<'a> ToolExecutor<'a> {
                 }
             }
             ToolCommand::SetParameter { parameter, value } => {
-                let write = match bridge::ParameterWrite::new(self.params, &parameter, &value) {
+                let write = match ParameterWrite::new(self.params, &parameter, &value) {
                     Ok(write) => write,
                     Err(error) => return CommandOutcome::Failed(error).value(),
                 };

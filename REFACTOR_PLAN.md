@@ -226,14 +226,14 @@ Acceptance: successful tool results accurately describe what happened, and inval
 
 Tasks:
 
-- [ ] Move the one-shot Begin/Set/End helper into a neutral parameter-access module.
-- [ ] Add concrete oscillator and ADSR helpers to remove repeated group operations.
-- [ ] Consolidate canonical names, types, aliases, read/write mapping, and descriptions in a small typed catalog where duplication remains.
-- [ ] Derive tool range descriptions from parameter definitions where practical, avoiding separately maintained numeric ranges.
-- [ ] Reuse mapping logic in presets, AI, and one-shot GUI controls.
-- [ ] Keep the flat preset DTO and all serialized names/defaults compatible.
-- [ ] Keep named nested host parameter groups intact and keep runtime string lookup outside DSP.
-- [ ] Remove superseded mapping/conversion paths after migration.
+- [x] Move the one-shot Begin/Set/End helper into a neutral parameter-access module.
+- [x] Add concrete oscillator and ADSR helpers to remove repeated group operations.
+- [x] Consolidate canonical names, types, aliases, read/write mapping, and descriptions in a small typed catalog where duplication remains.
+- [x] Derive tool range descriptions from parameter definitions where practical, avoiding separately maintained numeric ranges.
+- [x] Reuse mapping logic in presets, AI, and one-shot GUI controls.
+- [x] Keep the flat preset DTO and all serialized names/defaults compatible.
+- [x] Keep named nested host parameter groups intact and keep runtime string lookup outside DSP.
+- [x] Remove superseded mapping/conversion paths after migration.
 
 Validation:
 
@@ -243,6 +243,8 @@ Validation:
 - Existing clamping, alias, numeric-string, and legacy-schema tests pass.
 
 Acceptance: adding a parameter requires fewer independently maintained mappings, with compatibility tested against an independent contract.
+
+Implemented as P11; see [roadmap evidence](PRODUCT_IMPLEMENTATION_ROADMAP.md#26-p11--canonical-parameter-access-and-compatibility-adapters) and [testing contracts](TESTING.md#p11-canonical-access-verification). The 144-test suite passes; real-host/GUI verification remains open.
 
 ### R5 — Extract the common AI transport/tool loop
 

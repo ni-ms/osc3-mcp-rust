@@ -3,7 +3,7 @@
 **Project:** `osc3-mcp-rust`  
 **Prepared:** October 7, 2026  
 **Development model:** One developer working part-time; planning assumption of approximately 10 hours per week  
-**Status:** Product backlog with the first reliability implementation (P03–P10) in place. External host/GUI acceptance remains open; later product additions are still proposed.
+**Status:** Product backlog with the reliability implementation and canonical parameter access (P03–P11) in place. External host/GUI acceptance remains open; later product additions are still proposed.
 **Product objective:** Help electronic music producers reach a useful, playable, editable sound through reference audio, controlled natural-language refinement, and dependable auditioning.
 
 This roadmap turns the product review into an implementation program. It covers engineering, interaction design, evaluation, distribution, and commercial validation. It is intended to be used as a backlog and a decision framework, rather than a promise to implement every feature regardless of evidence.
@@ -172,8 +172,56 @@ could not be verified through the available UI automation.
 This is a reliability foundation toward the alpha, not completion of M1 or Gate A.
 No proposals, locks, undo, new synthesis or advanced matching were added. See
 [TESTING.md](TESTING.md) for ownership, budgets, final verification and host limits.
-The next ready implementation package is **P11**, canonical parameter access and
-compatibility adapters; keep the external acceptance checks above open alongside it.
+P11 is recorded separately below. Keep the external acceptance checks above open
+while continuing the remaining foundation work.
+
+### 2.6 P11 — Canonical parameter access and compatibility adapters
+
+**Implemented and automatically verified, October 12, 2026.** The starting tree at
+`5c5569b` was clean and passed the existing 131 tests and formatting check. Existing
+reliability, provider, configuration and UI work was retained; no commit or
+publication was performed.
+
+[parameter_access.rs](src/parameter_access.rs) now owns the ordered 43-entry
+control catalogue, concrete IDs/values/host references, strict parsing and aliases,
+one-shot gestures and direct unmodulated readback. Oscillator and ADSR helpers
+resolve the repeated groups. Host definitions in `params.rs` remain authoritative
+for IDs, groups, ranges, defaults, smoothing and conversions; canonical enum IDs
+come from the host enum definitions. String/JSON access stays outside DSP.
+
+The preset adapter keeps the explicit flat DTO and historical missing-field/schema
+handling, with one field-to-catalogue list shared by capture and complete writes.
+Tool descriptions/names/choices/aliases/defaults and numeric bounds derive from the
+catalogue and actual host parameters. GUI octave and enum actions use the neutral
+one-shot helper; continuous knob gestures retain their existing implementation.
+Queued payloads expose read-only raw inputs alongside their typed values, and P10
+still revalidates every batch member at the identified mutation boundary.
+
+Two separately specified corrections accompany the extraction:
+
+- Queued preset batches now follow the historical direct-application order
+  (oscillators, filter, amp envelope, filter envelope) instead of alphabetical
+  JSON-map order. Tests compare the complete ordered gestures on both routes.
+- Representable `i32` extremes are clamped to actual integer host bounds before
+  normalization, avoiding the host library's intermediate subtraction overflow.
+  All six integer controls are checked through numbers, integer strings and typed
+  input; existing rounding and rejected-overflow behavior are retained.
+
+**Evidence:** 13 additional regressions cover the independent original 43-name/ID
+contract, ranges/defaults/groups/units/smoothing/conversions, all-field nondefault
+capture/read/write/readback, alias metadata, whole-preset order and tool metadata.
+Unchanged historical preset/gesture fixtures, six pre-change audio captures and
+callback guards pass. `cargo fmt --all -- --check` and `git diff --check` passed;
+`cargo test --workspace --locked` passed **144 tests** (128 library, 3 standalone,
+13 integration); `cargo clippy --workspace --all-targets --locked` completed with
+existing warnings. No live provider calls were made.
+
+P11's automated compatibility gate is complete. Real DAW-project recall, automation,
+visual GUI interactions and the earlier external release/load/performance checks
+remain open; application confirmation retains the limitations in
+[TESTING.md](TESTING.md). The next ready package is **P12 — shared AI transport and
+tool-round execution**. Proposal UI, locks, undo, new synthesis and advanced matching
+remain later work.
 
 ## 3. Delivery Milestones and Part-Time Budget
 
@@ -409,7 +457,7 @@ Use independent fixtures and deterministic barriers, not arbitrary sleeps. Each 
 - [ ] Stop A, start B, then deliver A's progress, failure and result: A cannot alter sound, transcript, candidates or B's operation state.
 - [ ] New upload during separation/matching rejects the previous clip's completion; tab changes retain valid work; closing the editor prevents further commands.
 - [ ] Malformed/nonfinite/overflow/unknown input emits no partial gesture or accidental disk write; valid aliases and legacy numeric behavior remain supported.
-- [ ] All 43 parameters retain independent expected IDs, mappings, ranges, defaults and serialized names.
+- [x] All 43 parameters retain independent expected IDs, mappings, ranges, defaults and serialized names. (P11 automated compatibility evidence; real-host recall remains open.)
 - [ ] Direct tool write/read/save confirms actual application or reports a bounded unresolved outcome; proposal generation never changes live parameters.
 - [ ] Locks survive adversarial model output; overlapping live edits are detected; history preserves newer edits under the specified conflict policy.
 - [ ] Preset fixtures and old DAW sessions load; richer state and neutral routes survive save/reopen without AI connectivity.
@@ -786,7 +834,7 @@ The following tickets are proposed backlog items, not requests to publish issues
 | P08 | Bound network/body waits and CPU-worker concurrency | P07 | Timeout/cancel/multi-instance evidence |
 | P09 | Strict argument/numeric/enum validation | P03 | Invalid input causes no side effects |
 | P10 | Define queued/applied/failed command outcomes | P07, P09 | Confirmed write/read/save behavior in tests and host |
-| P11 | Consolidate canonical parameter access and compatibility adapters | P09, P10 | Independent original 43-parameter contract |
+| P11 | Canonical parameter access and compatibility adapters — implemented | P09, P10 | Original 43-parameter contract, presets/audio and 144-test suite pass; external host checks remain open |
 | P12 | Share AI transport mechanics and configured client | P07, P10 | Both feature suites retain payload/round behavior |
 | P13 | Reliable atomic persistence and visible save/reload errors | P06 | Previous file survives failure; external edits supported |
 | P14 | Introduce typed PatchState and complete proposal validation | P11 | Snapshot conversion and malformed-candidate coverage |

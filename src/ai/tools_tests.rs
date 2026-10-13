@@ -3,6 +3,59 @@ use crate::jobs::JobOwner;
 use crate::tests::support::TempDir;
 
 #[test]
+fn tool_parameter_metadata_matches_saved_names_and_host_ranges() {
+    use nih_plug::prelude::Param;
+    use std::collections::BTreeSet;
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/preset-v2-pluck.json")).unwrap();
+    let expected_names: BTreeSet<_> = fixture
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|name| !["name", "schema_version"].contains(&name.as_str()))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(expected_names.len(), 43);
+    let schema = tool_schema();
+    let function = &schema[1]["function"];
+    let parameter_names = function["parameters"]["properties"]["parameter"]["enum"]
+        .as_array()
+        .unwrap();
+    assert_eq!(parameter_names.len(), 43);
+    let advertised_names: BTreeSet<_> = parameter_names
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    assert_eq!(advertised_names, expected_names);
+
+    let description = function["description"].as_str().unwrap();
+    for name in expected_names {
+        assert!(
+            description
+                .lines()
+                .any(|line| line.starts_with(&format!("  {name} ("))),
+            "missing metadata for {name}"
+        );
+    }
+    let params = SineParams::default();
+    let gain_range = format!(
+        "gain1 ({}..{} linear gain)",
+        params.osc1.gain.preview_plain(0.0),
+        params.osc1.gain.preview_plain(1.0),
+    );
+    assert!(description.contains(&gain_range));
+    assert!(description.contains("waveform1 (sine|square|triangle|sawtooth)"));
+    assert!(description.contains("filter_mode (lowpass|highpass|bandpass|notch)"));
+    assert!(description.contains("aliases: sin=sine"));
+    assert!(description.contains("hp=highpass"));
+    assert_eq!(
+        function["parameters"]["properties"]["value"]["type"],
+        "string"
+    );
+}
+
+#[test]
 fn malformed_arguments_and_missing_names_have_no_side_effects() {
     let params = SineParams::default();
     let mut owner = JobOwner::default();
@@ -45,7 +98,7 @@ fn stale_closed_expired_and_invalid_batches_emit_nothing() {
     let params = SineParams::default();
     let mut owner = JobOwner::default();
     let ticket = owner.start(None);
-    let write = bridge::ParameterWrite::new(&params, "attack", &json!(0.2)).unwrap();
+    let write = ParameterWrite::new(&params, "attack", &json!(0.2)).unwrap();
     let (request, receiver) = CommandRequest::new(&ticket, vec![write.clone()]);
     owner.cancel();
     request.execute(&params, |_| panic!("stale gesture"));
@@ -65,7 +118,10 @@ fn stale_closed_expired_and_invalid_batches_emit_nothing() {
     ));
 
     let (mut request, receiver) = CommandRequest::new(&ticket, vec![write.clone(), write]);
-    Arc::get_mut(&mut request).unwrap().writes[1].value = json!("NaN");
+    let request_mut = Arc::get_mut(&mut request).unwrap();
+    request_mut.writes[1] = request_mut.writes[1]
+        .clone()
+        .with_raw_value_for_test(json!("NaN"));
     request.execute(&params, |_| panic!("partial invalid batch"));
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
@@ -83,7 +139,7 @@ fn queue_acknowledgement_does_not_claim_application() {
     let params = SineParams::default();
     let mut owner = JobOwner::default();
     let ticket = owner.start(None);
-    let write = bridge::ParameterWrite::new(&params, "attack", &json!(0.2)).unwrap();
+    let write = ParameterWrite::new(&params, "attack", &json!(0.2)).unwrap();
     let (request, receiver) = CommandRequest::new(&ticket, vec![write.clone()]);
     let mut events = Vec::new();
     request.execute(&params, |event| events.push(event));

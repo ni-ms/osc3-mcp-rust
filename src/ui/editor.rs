@@ -1,11 +1,11 @@
 use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
+use crate::parameter_access::emit_set;
 use crate::{FilterMode, OscillatorParams, SineParams, Waveform};
 use nih_plug::prelude::{Editor, EnumParam, Param};
 use std::sync::Arc;
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
-use vizia_plug::widgets::*;
 use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 
 // --- MODERN COLOR PALETTE ---
@@ -223,14 +223,9 @@ fn adjust_octave(
     delta: i32,
 ) {
     let param = map(&*params_arc);
-    let ptr = param.as_ptr();
     let current = param.modulated_plain_value();
-    let new = (current + delta).clamp(-4, 4);
-    let norm = param.preview_normalized(new);
-
-    cx.emit(RawParamEvent::BeginSetParameter(ptr));
-    cx.emit(RawParamEvent::SetParameterNormalized(ptr, norm));
-    cx.emit(RawParamEvent::EndSetParameter(ptr));
+    // The parameter's normalization uses its own host range for clamping.
+    emit_set(param, current + delta, &mut |event| cx.emit(event));
 }
 
 fn waveform_to_str(w: &Waveform) -> &'static str {
@@ -369,11 +364,7 @@ where
                             move |cx| {
                                 let p_arc = params.get(cx);
                                 let p = map(&*p_arc);
-                                let ptr = p.as_ptr();
-                                let norm = p.preview_normalized(option);
-                                cx.emit(RawParamEvent::BeginSetParameter(ptr));
-                                cx.emit(RawParamEvent::SetParameterNormalized(ptr, norm));
-                                cx.emit(RawParamEvent::EndSetParameter(ptr));
+                                emit_set(p, option, &mut |event| cx.emit(event));
                                 cx.emit(PopupEvent::Close);
                             }
                         });
@@ -444,11 +435,7 @@ where
                             move |cx| {
                                 let p_arc = params.get(cx);
                                 let p = map(&*p_arc);
-                                let ptr = p.as_ptr();
-                                let norm = p.preview_normalized(opt);
-                                cx.emit(RawParamEvent::BeginSetParameter(ptr));
-                                cx.emit(RawParamEvent::SetParameterNormalized(ptr, norm));
-                                cx.emit(RawParamEvent::EndSetParameter(ptr));
+                                emit_set(p, opt, &mut |event| cx.emit(event));
                                 cx.emit(PopupEvent::Close);
                             }
                         });
