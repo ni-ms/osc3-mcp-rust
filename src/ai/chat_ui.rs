@@ -128,7 +128,7 @@ fn greeting() -> ChatMessage {
     ChatMessage {
         role: Role::Assistant,
         text: "Describe a sound and I'll dial it in — e.g. \"warm detuned pad\" — \
-               or ask me to save/load a preset. Set your OpenRouter API key in the \
+               or ask me to save/load a preset. Choose your AI provider and set its API key in the \
                settings gear (⚙, top-right) first."
             .to_string(),
     }

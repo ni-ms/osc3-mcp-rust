@@ -23,8 +23,8 @@ for coverage, test conventions, and release smoke checks.
 
 ## AI assist configuration
 
-The "AI ASSIST" and "AUDIO COPY" tabs talk to [OpenRouter](https://openrouter.ai)
-(an OpenAI-compatible gateway to many models). Open the **settings gear (⚙) in
+The "AI ASSIST" and "AUDIO COPY" tabs support OpenRouter, Google AI Studio,
+and a local Ollama server. Open the **settings gear (⚙) in
 the top-right header** to set your API key and model — these are shared by both
 tabs. Settings are stored **outside** the host project, in a per-user config file:
 
@@ -45,6 +45,8 @@ to the path above and fill in your key. Format:
   "provider": "open_router",
   "api_key": "PASTE_YOUR_OPENROUTER_KEY_HERE",
   "model": "google/gemini-2.5-flash",
+  "gemini_api_key": "",
+  "gemini_model": "gemini-3.8-flash",
   "ollama_url": "http://localhost:11434",
   "ollama_model": "llama3.1",
   "temperature": 0.7
@@ -59,14 +61,19 @@ radio toggle:
   - Create a key at [openrouter.ai/keys](https://openrouter.ai/keys).
   - `model` is any OpenRouter slug, e.g. `openai/gpt-4o`,
     `anthropic/claude-3.5-sonnet`, or the default `google/gemini-2.5-flash`.
+- **Google AI Studio** (`"provider": "google_ai_studio"`) — the direct Gemini API.
+  - Create a key at [Google AI Studio](https://aistudio.google.com/apikey).
+  - Paste it into the **Google AI Studio API Key** field after selecting that provider.
+  - `gemini_model` is a Gemini model ID (default `gemini-3.8-flash`), without
+    OpenRouter's `google/` prefix. `gemini_api_key` stays separate from the OpenRouter key.
 - **Ollama** (`"provider": "ollama"`) — a **local** server, no API key or
   network needed. Install [Ollama](https://ollama.com), run `ollama serve`, and
   `ollama pull <model>`. `ollama_url` defaults to `http://localhost:11434`;
   `ollama_model` is the local model name (e.g. `llama3.1`).
 
-In both cases the model must support **tool calling**; the Audio Copy "AI Match"
+For every provider the model must support **tool calling**; the Audio Copy "AI Match"
 additionally needs **audio input** (the OpenRouter default does both — most
-local Ollama models do not, so Audio Copy is best used with OpenRouter).
+local Ollama models do not, so Audio Copy is best used with OpenRouter or Google AI Studio).
 
 - Never commit a real key. Treat the file as a secret.
 

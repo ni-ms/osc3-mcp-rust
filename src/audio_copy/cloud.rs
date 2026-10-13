@@ -109,9 +109,9 @@ pub async fn match_cloud(
             let code = resp.status();
             let detail = resp.text().await.unwrap_or_default();
             let detail = detail.chars().take(300).collect::<String>();
-            let _ = proxy.emit(AudioCopyEvent::MatchDone(format!(
-                "API error {code}: {detail}"
-            )));
+            let _ = proxy.emit(AudioCopyEvent::MatchDone(
+                cfg.api_error(code.as_u16(), &detail),
+            ));
             return;
         }
 

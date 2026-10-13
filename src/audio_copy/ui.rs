@@ -286,10 +286,8 @@ impl Model for AudioCopyState {
                     return;
                 };
                 let cfg = AiConfig::load();
-                if cfg.api_key.trim().is_empty() {
-                    self.status =
-                        "Set your OpenRouter API key in the settings gear (⚙, top-right) first."
-                            .to_string();
+                if let Some(error) = cfg.readiness_error() {
+                    self.status = error;
                     return;
                 }
                 self.busy = true;

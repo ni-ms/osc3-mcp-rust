@@ -1,8 +1,5 @@
-//! OpenRouter configuration and the multi-turn (agentic) tool-calling loop.
-//!
-//! OpenRouter exposes an OpenAI-compatible `/chat/completions` endpoint, so the
-//! request/response shape here is the standard `messages` + `tools` format with
-//! a `Bearer` API key, not Gemini's `contents`/`functionCall` schema.
+//! Provider configuration and the multi-turn tool-calling loop.
+//! OpenRouter, Google AI Studio, and Ollama use OpenAI-compatible chat APIs.
 
 use crate::SineParams;
 use crate::ai::tools;
@@ -16,6 +13,11 @@ use super::chat_ui::{ChatEvent, Role};
 
 /// Hard cap on tool-call rounds to avoid runaway chains.
 const MAX_ROUNDS: usize = 8;
+
+/// Google's OpenAI-compatible chat-completions endpoint.
+pub const GEMINI_URL: &str =
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
 
 /// OpenRouter's OpenAI-compatible chat-completions endpoint.
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
@@ -48,7 +50,7 @@ pub const SUGGESTED_OLLAMA_MODELS: &[(&str, &str)] = &[
     ("mistral-nemo", "Mistral Nemo"),
 ];
 
-/// Which backend the AI features talk to. Both speak the OpenAI-compatible
+/// Which backend the AI features talk to. All use the OpenAI-compatible
 /// chat-completions shape, so only the endpoint URL and auth differ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Data)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +60,8 @@ pub enum AiProvider {
     OpenRouter,
     /// Local server; no key, model runs on the user's machine.
     Ollama,
+    /// Direct Gemini API using a key from Google AI Studio.
+    GoogleAiStudio,
 }
 
 fn default_model() -> String {
@@ -69,6 +73,9 @@ fn default_ollama_url() -> String {
 fn default_ollama_model() -> String {
     DEFAULT_OLLAMA_MODEL.to_string()
 }
+fn default_gemini_model() -> String {
+    DEFAULT_GEMINI_MODEL.to_string()
+}
 fn default_temperature() -> f32 {
     0.7
 }
@@ -77,8 +84,7 @@ fn default_temperature() -> f32 {
 /// than host/project state (so the API key is not embedded in shared projects).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AiConfig {
-    /// Active backend. The `ollama_*` fields are used only when this is
-    /// [`AiProvider::Ollama`]; `api_key`/`model` only for OpenRouter.
+    /// Active backend; each provider keeps separate credentials and model settings.
     #[serde(default)]
     pub provider: AiProvider,
     #[serde(default)]
@@ -86,6 +92,10 @@ pub struct AiConfig {
     /// OpenRouter model slug, e.g. `openai/gpt-4o`.
     #[serde(default = "default_model")]
     pub model: String,
+    #[serde(default)]
+    pub gemini_api_key: String,
+    #[serde(default = "default_gemini_model")]
+    pub gemini_model: String,
     /// Base URL of the local Ollama server (no trailing `/v1/...`).
     #[serde(default = "default_ollama_url")]
     pub ollama_url: String,
@@ -102,6 +112,8 @@ impl Default for AiConfig {
             provider: AiProvider::default(),
             api_key: String::new(),
             model: default_model(),
+            gemini_api_key: String::new(),
+            gemini_model: default_gemini_model(),
             ollama_url: default_ollama_url(),
             ollama_model: default_ollama_model(),
             temperature: default_temperature(),
@@ -158,6 +170,7 @@ impl AiConfig {
     pub fn chat_endpoint(&self) -> String {
         match self.provider {
             AiProvider::OpenRouter => OPENROUTER_URL.to_string(),
+            AiProvider::GoogleAiStudio => GEMINI_URL.to_string(),
             AiProvider::Ollama => {
                 let base = self.ollama_url.trim().trim_end_matches('/');
                 let base = if base.is_empty() {
@@ -174,6 +187,7 @@ impl AiConfig {
     pub fn request_model(&self) -> String {
         match self.provider {
             AiProvider::OpenRouter => self.model.trim().to_string(),
+            AiProvider::GoogleAiStudio => self.gemini_model.trim().to_string(),
             AiProvider::Ollama => self.ollama_model.trim().to_string(),
         }
     }
@@ -186,6 +200,12 @@ impl AiConfig {
                 "Set your OpenRouter API key in the settings gear (⚙, top-right) first."
                     .to_string(),
             ),
+            AiProvider::GoogleAiStudio if self.gemini_api_key.trim().is_empty() => {
+                Some("Set your Google AI Studio API key in settings (⚙) first.".to_string())
+            }
+            AiProvider::GoogleAiStudio if self.gemini_model.trim().is_empty() => {
+                Some("Set a Gemini model in settings (⚙).".to_string())
+            }
             AiProvider::Ollama if self.ollama_model.trim().is_empty() => Some(
                 "Set an Ollama model in the settings gear (⚙, top-right). Make sure Ollama is \
                  running (`ollama serve`) and the model is pulled (`ollama pull <model>`)."
@@ -195,21 +215,44 @@ impl AiConfig {
         }
     }
 
+    /// Explain provider errors without directing Google users to OpenRouter.
+    pub fn api_error(&self, code: u16, detail: &str) -> String {
+        let provider = match self.provider {
+            AiProvider::OpenRouter => "OpenRouter",
+            AiProvider::GoogleAiStudio => "Google AI Studio",
+            AiProvider::Ollama => "Ollama",
+        };
+        let message = match code {
+            401 | 403 => format!("Unauthorized ({code}): check your {provider} API key and access in settings (⚙)."),
+            400 if self.provider == AiProvider::GoogleAiStudio =>
+                "Google AI Studio rejected the request (400): check your API key and Gemini model in settings (⚙).".into(),
+            402 => format!("Payment required (402): check your {provider} account credits or choose another model."),
+            404 => format!("Model not found (404): check the {provider} model name in settings (⚙)."),
+            429 => format!("Rate limited (429): check your {provider} quota, wait a moment, or choose another model."),
+            _ => format!("API error {code}"),
+        };
+        format!("{message}\n\n{detail}")
+    }
+
     /// Build a POST request to the active provider's chat endpoint with `body`.
-    /// OpenRouter gets a `Bearer` key + attribution headers; Ollama needs no
-    /// auth (the headers are harmless and ignored by it).
+    /// Each hosted provider gets its own Bearer key; Ollama needs no auth.
     pub fn build_chat_request(
         &self,
         client: &reqwest::Client,
         body: &Value,
     ) -> reqwest::RequestBuilder {
-        let mut req = client
-            .post(self.chat_endpoint())
-            .header("HTTP-Referer", "https://github.com/osc3-mcp-rust")
-            .header("X-Title", "TripleOscSynth")
-            .json(body);
-        if matches!(self.provider, AiProvider::OpenRouter) {
-            req = req.bearer_auth(self.api_key.trim());
+        let mut req = client.post(self.chat_endpoint()).json(body);
+        match self.provider {
+            AiProvider::OpenRouter => {
+                req = req
+                    .bearer_auth(self.api_key.trim())
+                    .header("HTTP-Referer", "https://github.com/osc3-mcp-rust")
+                    .header("X-Title", "TripleOscSynth");
+            }
+            AiProvider::GoogleAiStudio => {
+                req = req.bearer_auth(self.gemini_api_key.trim());
+            }
+            AiProvider::Ollama => {}
         }
         req
     }
@@ -293,20 +336,7 @@ pub async fn run_conversation(
             let code = resp.status();
             let detail = resp.text().await.unwrap_or_default();
             let detail = detail.chars().take(300).collect::<String>();
-            let msg = match code.as_u16() {
-                401 => format!(
-                    "Unauthorized (401): check your OpenRouter API key in settings (⚙).\n\n{detail}"
-                ),
-                402 => format!(
-                    "Payment required (402): this OpenRouter model needs credits on \
-                     your account, or pick a free/cheaper model in settings.\n\n{detail}"
-                ),
-                429 => format!(
-                    "Rate limited (429): OpenRouter is throttling this key or model. \
-                     Wait a moment and retry, or switch models in settings.\n\n{detail}"
-                ),
-                _ => format!("API error {code}: {detail}"),
-            };
+            let msg = cfg.api_error(code.as_u16(), &detail);
             let _ = proxy.emit(ChatEvent::Receive(msg));
             return;
         }

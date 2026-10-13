@@ -2,7 +2,7 @@
 //! overlay it toggles. The overlay is organised as a left-hand tab rail with
 //! three sections:
 //!
-//! - **AI** — pick the provider (OpenRouter or a local Ollama server) and its
+//! - **AI** — pick the provider (OpenRouter, Google AI Studio, or a local Ollama server) and its
 //!   model/key. Both the AI Assist chat and the Audio Copy "AI Match" load the
 //!   shared [`AiConfig`] from disk on demand, so changes here apply everywhere.
 //! - **Color Scheme** — placeholder for future theming.
@@ -49,7 +49,7 @@ pub const SETTINGS_CSS: &str = r#"
     .settings-hint { color: #64748B; font-size: 9px; }
 
     /* ---- Body: left rail + content ---- */
-    .settings-body { height: 320px; gap: 18px; }
+    .settings-body { height: 420px; gap: 18px; }
     .settings-rail { width: 150px; gap: 4px; }
     .nav-item {
         height: 34px;
@@ -84,7 +84,7 @@ pub const SETTINGS_CSS: &str = r#"
     .settings-input:focus-visible { border-color: #6366F1; }
 
     /* ---- Provider radio ---- */
-    .radio-row {
+    button.radio-row {
         height: 40px;
         gap: 10px;
         alignment: left;
@@ -96,8 +96,8 @@ pub const SETTINGS_CSS: &str = r#"
         width: 1s;
         transition: border-color 120ms;
     }
-    .radio-row:hover { border-color: #45455060; }
-    .radio-row.selected { border-color: #6366F1; background-color: #171826; }
+    button.radio-row:hover { border-color: #6366F1; background-color: #171826; }
+    button.radio-row.selected { border-color: #6366F1; background-color: #171826; }
     .radio-dot {
         width: 14px;
         height: 14px;
@@ -177,6 +177,8 @@ pub enum SettingsEvent {
     SetProvider(AiProvider),
     SetApiKey(String),
     SetModel(String),
+    SetGeminiApiKey(String),
+    SetGeminiModel(String),
     SetOllamaUrl(String),
     SetOllamaModel(String),
 }
@@ -188,6 +190,8 @@ pub struct SettingsState {
     pub provider: AiProvider,
     pub api_key: String,
     pub model: String,
+    pub gemini_api_key: String,
+    pub gemini_model: String,
     pub ollama_url: String,
     pub ollama_model: String,
     /// Held only so a settings write round-trips temperature unchanged.
@@ -200,6 +204,8 @@ impl SettingsState {
             provider: self.provider,
             api_key: self.api_key.clone(),
             model: self.model.clone(),
+            gemini_api_key: self.gemini_api_key.clone(),
+            gemini_model: self.gemini_model.clone(),
             ollama_url: self.ollama_url.clone(),
             ollama_model: self.ollama_model.clone(),
             temperature: self.temperature,
@@ -227,6 +233,14 @@ impl Model for SettingsState {
                 self.model = m.trim().to_string();
                 self.persist();
             }
+            SettingsEvent::SetGeminiApiKey(k) => {
+                self.gemini_api_key = k.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetGeminiModel(m) => {
+                self.gemini_model = m.trim().to_string();
+                self.persist();
+            }
             SettingsEvent::SetOllamaUrl(u) => {
                 self.ollama_url = u.trim().to_string();
                 self.persist();
@@ -249,6 +263,8 @@ pub fn build_settings_model(cx: &mut Context) {
         provider: cfg.provider,
         api_key: cfg.api_key,
         model: cfg.model,
+        gemini_api_key: cfg.gemini_api_key,
+        gemini_model: cfg.gemini_model,
         ollama_url: cfg.ollama_url,
         ollama_model: cfg.ollama_model,
         temperature: cfg.temperature,
@@ -275,15 +291,20 @@ fn nav_item(cx: &mut Context, label: &str, section: SettingsSection) {
 
 /// One provider radio option (dot + title + subtitle), whole row clickable.
 fn provider_radio(cx: &mut Context, title: &str, sub: &str, value: AiProvider) {
-    HStack::new(cx, |cx| {
-        Element::new(cx)
-            .class("radio-dot")
-            .toggle_class("on", SettingsState::provider.map(move |p| *p == value));
-        VStack::new(cx, |cx| {
-            Label::new(cx, title).class("radio-title");
-            Label::new(cx, sub).class("radio-sub");
+    Button::new(cx, |cx| {
+        HStack::new(cx, |cx| {
+            Element::new(cx)
+                .class("radio-dot")
+                .toggle_class("on", SettingsState::provider.map(move |p| *p == value));
+            VStack::new(cx, |cx| {
+                Label::new(cx, title).class("radio-title");
+                Label::new(cx, sub).class("radio-sub");
+            })
+            .gap(Pixels(1.0));
         })
-        .gap(Pixels(1.0));
+        .width(Stretch(1.0))
+        .gap(Pixels(10.0))
+        .alignment(Alignment::Left)
     })
     .class("radio-row")
     .cursor(CursorIcon::Hand)
@@ -297,12 +318,18 @@ fn provider_radio(cx: &mut Context, title: &str, sub: &str, value: AiProvider) {
 /// The AI section: provider radios + provider-specific fields.
 fn ai_section(cx: &mut Context) {
     Label::new(cx, "AI PROVIDER").class("section-title");
-    HStack::new(cx, |cx| {
+    VStack::new(cx, |cx| {
         provider_radio(
             cx,
             "OpenRouter",
             "Cloud API · needs a key",
             AiProvider::OpenRouter,
+        );
+        provider_radio(
+            cx,
+            "Google AI Studio",
+            "Gemini API · Google API key",
+            AiProvider::GoogleAiStudio,
         );
         provider_radio(
             cx,
@@ -312,7 +339,7 @@ fn ai_section(cx: &mut Context) {
         );
     })
     .gap(Pixels(10.0))
-    .height(Pixels(40.0));
+    .height(Auto);
 
     // Provider-specific fields swap in place.
     Binding::new(cx, SettingsState::provider, |cx, provider| {
@@ -341,6 +368,22 @@ fn ai_section(cx: &mut Context) {
                 })
                 .class("settings-models");
                 Label::new(cx, "Any OpenRouter slug, e.g. openai/gpt-4o").class("settings-hint");
+            }
+            AiProvider::GoogleAiStudio => {
+                Label::new(cx, "Google AI Studio API Key").class("settings-sublabel");
+                Textbox::new(cx, SettingsState::gemini_api_key)
+                    .class("settings-input")
+                    .width(Stretch(1.0))
+                    .on_edit(|cx, k| cx.emit(SettingsEvent::SetGeminiApiKey(k)));
+                Label::new(cx, "Use a Gemini API key from aistudio.google.com/apikey")
+                    .class("settings-hint");
+                Label::new(cx, "Gemini Model").class("settings-sublabel");
+                Textbox::new(cx, SettingsState::gemini_model)
+                    .class("settings-input")
+                    .width(Stretch(1.0))
+                    .on_edit(|cx, m| cx.emit(SettingsEvent::SetGeminiModel(m)));
+                Label::new(cx, "Use a Gemini model ID, without the google/ prefix.")
+                    .class("settings-hint");
             }
             AiProvider::Ollama => {
                 Label::new(cx, "Server URL").class("settings-sublabel");
@@ -494,6 +537,8 @@ mod tests {
             provider: cfg.provider,
             api_key: cfg.api_key,
             model: cfg.model,
+            gemini_api_key: cfg.gemini_api_key,
+            gemini_model: cfg.gemini_model,
             ollama_url: cfg.ollama_url,
             ollama_model: cfg.ollama_model,
             temperature: cfg.temperature,

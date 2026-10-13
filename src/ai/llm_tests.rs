@@ -200,3 +200,53 @@ fn conversation_caps_tool_rounds_and_handles_empty_reply() {
     assert_eq!(writes, 0);
     assert_eq!(replies, ["Done."]);
 }
+
+#[test]
+fn google_requests_use_google_key_endpoint_and_model() {
+    let cfg = AiConfig {
+        provider: AiProvider::GoogleAiStudio,
+        api_key: "openrouter-only".into(),
+        gemini_api_key: " google-only ".into(),
+        gemini_model: " gemini-3.8-flash ".into(),
+        ..AiConfig::default()
+    };
+    assert!(cfg.readiness_error().is_none());
+    let body = json!({"model": cfg.request_model(), "messages": [], "tools": tools::tool_schema()});
+    let request = cfg
+        .build_chat_request(&reqwest::Client::new(), &body)
+        .build()
+        .unwrap();
+    assert_eq!(request.url().as_str(), GEMINI_URL);
+    assert_eq!(request.headers()["authorization"], "Bearer google-only");
+    assert!(!request.headers().contains_key("HTTP-Referer"));
+    let sent: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(sent["model"], "gemini-3.8-flash");
+    assert_eq!(sent["tools"], tools::tool_schema());
+}
+
+#[test]
+fn google_settings_roundtrip_independently_and_require_google_credentials() {
+    let dir = TempDir::new();
+    let path = dir.0.join("config.json");
+    let mut cfg = AiConfig {
+        provider: AiProvider::GoogleAiStudio,
+        api_key: "openrouter-key".into(),
+        ..AiConfig::default()
+    };
+    assert!(cfg.readiness_error().unwrap().contains("Google AI Studio"));
+    cfg.gemini_api_key = "google-key".into();
+    cfg.gemini_model = "custom-gemini-model".into();
+    cfg.save_to(&path).unwrap();
+    let loaded = AiConfig::load_from(&path);
+    assert_eq!(loaded.provider, AiProvider::GoogleAiStudio);
+    assert_eq!(loaded.request_model(), "custom-gemini-model");
+    assert_eq!(loaded.api_key, "openrouter-key");
+    assert_eq!(loaded.gemini_api_key, "google-key");
+    cfg.gemini_model = " ".into();
+    assert!(cfg.readiness_error().is_some());
+    for code in [400, 401, 403, 404, 429] {
+        let message = cfg.api_error(code, "example error");
+        assert!(message.contains("Google AI Studio"));
+        assert!(!message.contains("OpenRouter"));
+    }
+}
