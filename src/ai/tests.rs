@@ -97,7 +97,7 @@ fn preset_apply_matches_individual_bridge_writes() {
     preset.waveform2 = "triangle".into();
     preset.filter_env_amount = -3.0;
     let mut all = vec![];
-    preset.apply(&p, &mut |e| all.push(e));
+    preset.apply(&p, &mut |e| all.push(e)).unwrap();
     assert_eq!(all.len(), 43 * 3);
     for events in all.chunks(3) {
         normalized(events);
@@ -170,28 +170,111 @@ pub(crate) fn proxy() -> (vizia_plug::vizia::prelude::ContextProxy, CapturedEven
         events,
     )
 }
+
 #[test]
-fn dispatcher_get_state_set_parameter_and_invalid_arguments() {
-    let (mut proxy, events) = proxy();
-    let p = SineParams::default();
-    assert_eq!(
-        tools::dispatch(&mut proxy, &p, "get_state", &json!({})),
-        bridge::read_state(&p)
-    );
-    let result = tools::dispatch(
-        &mut proxy,
-        &p,
-        "set_parameter",
-        &json!({"parameter":"filter_cutoff","value":1200}),
-    );
-    assert_eq!(result["status"], "ok");
-    assert_eq!(events.0.lock().unwrap().len(), 4); // gesture plus visible tool log
-    for (name, args) in [
-        ("set_parameter", json!({})),
-        ("set_parameter", json!({"parameter":"nope","value":1})),
-        ("unknown", json!({})),
+fn numeric_invalid_values_and_unknown_enums_never_emit() {
+    let params = SineParams::default();
+    for (name, value) in [
+        ("frequency1", json!("NaN")),
+        ("gain2", json!("inf")),
+        ("release", json!(1e100)),
+        ("octave1", json!(2147483648_i64)),
+        ("octave1", json!(-2147483649_i64)),
+        ("unison_voices2", json!(1e100)),
+        ("waveform1", json!("banana")),
+        ("filter_mode", json!("unknown")),
     ] {
-        assert!(tools::dispatch(&mut proxy, &p, name, &args)["error"].is_string());
+        let mut events = Vec::new();
+        assert!(
+            bridge::apply_write(&params, name, &value, &mut |event| events.push(event)).is_err()
+        );
+        assert!(events.is_empty(), "{name}: {value}");
     }
-    assert_eq!(events.0.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn integer_numeric_rounding_and_string_contract_are_preserved() {
+    let params = SineParams::default();
+    for (value, expected) in [(json!(1.5), 2), (json!(-1.5), -2), (json!(" 3 "), 3)] {
+        let mut events = Vec::new();
+        bridge::apply_write(&params, "octave1", &value, &mut |event| events.push(event)).unwrap();
+        assert_eq!(
+            normalized(&events),
+            params.osc1.octave.preview_normalized(expected)
+        );
+    }
+    assert!(bridge::apply_write(&params, "octave1", &json!("1.5"), &mut |_| {}).is_err());
+}
+
+#[test]
+fn invalid_late_preset_field_prevents_all_gestures() {
+    let params = SineParams::default();
+    let mut data = PresetData::capture(&params);
+    data.frequency1 = 800.0;
+    data.filter_release = f32::NAN;
+    let mut events = Vec::new();
+    assert!(
+        data.apply(&params, &mut |event| events.push(event))
+            .is_err()
+    );
+    assert!(events.is_empty());
+    data.filter_release = 1.0;
+    data.waveform3 = "invalid".into();
+    assert!(
+        data.apply(&params, &mut |event| events.push(event))
+            .is_err()
+    );
+    assert!(events.is_empty());
+}
+
+#[derive(Clone)]
+pub(crate) struct ExecutingEvents {
+    captured: CapturedEvents,
+    params: std::sync::Arc<SineParams>,
+}
+
+impl vizia_plug::vizia::context::EventProxy for ExecutingEvents {
+    fn send(&self, mut event: vizia_plug::vizia::prelude::Event) -> Result<(), ()> {
+        let mut command = None;
+        event.map(|event: &super::chat_ui::ChatEvent, _| {
+            if let super::chat_ui::ChatEvent::Command(request) = event {
+                command = Some(request.clone());
+            }
+        });
+        event.map(|event: &crate::audio_copy::ui::AudioCopyEvent, _| {
+            if let crate::audio_copy::ui::AudioCopyEvent::Command(request) = event {
+                command = Some(request.clone());
+            }
+        });
+        if let Some(request) = command {
+            request.execute(&self.params, |raw| {
+                self.captured.0.lock().unwrap().push(
+                    vizia_plug::vizia::prelude::Event::new(raw)
+                        .target(vizia_plug::vizia::prelude::Entity::root()),
+                );
+            });
+        }
+        self.captured.0.lock().unwrap().push(event);
+        Ok(())
+    }
+    fn make_clone(&self) -> Box<dyn vizia_plug::vizia::context::EventProxy> {
+        Box::new(self.clone())
+    }
+}
+
+pub(crate) fn executing_proxy(
+    params: std::sync::Arc<SineParams>,
+) -> (vizia_plug::vizia::prelude::ContextProxy, CapturedEvents) {
+    let captured = CapturedEvents::default();
+    let proxy = ExecutingEvents {
+        captured: captured.clone(),
+        params,
+    };
+    (
+        vizia_plug::vizia::prelude::ContextProxy {
+            current: vizia_plug::vizia::prelude::Entity::root(),
+            event_proxy: Some(Box::new(proxy)),
+        },
+        captured,
+    )
 }

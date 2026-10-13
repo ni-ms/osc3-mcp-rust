@@ -1,13 +1,13 @@
 //! The "AI ASSIST" tab: a chat panel that drives the synth via the OpenRouter
-//! tool-calling loop in [`super::llm`]. Parameter writes reach the real
-//! `nih_plug` params through `RawParamEvent`s emitted from the background task.
+//! tool-calling loop in [`super::llm`]. Identified, validated worker commands
+//! return to the stable editor model before it emits host parameter gestures.
 //!
 //! The API key / model live in the global settings overlay (the header gear);
 //! this panel loads the shared [`AiConfig`] from disk each time it sends.
 
 use crate::SineParams;
+use crate::jobs::{EditorServices, JobOwner, JobTicket, NETWORK_WORKERS};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use vizia_plug::vizia::prelude::*;
 
 use super::llm::AiConfig;
@@ -137,12 +137,10 @@ fn greeting() -> ChatMessage {
 pub enum ChatEvent {
     EditInput(String),
     Send,
-    Receive(String),
-    ToolLog(String),
-    Status(String),
-    /// Cancel the in-flight request.
+    Receive(JobTicket, String),
+    ToolLog(JobTicket, String),
+    Command(Arc<super::tools::CommandRequest>),
     Stop,
-    /// Reset the transcript to the opening message.
     Clear,
 }
 
@@ -153,43 +151,40 @@ pub struct ChatState {
     sending: bool,
     status: String,
     params: Arc<SineParams>,
-    /// Shared async runtime, built once when the panel opens. Each send drives a
-    /// request on it via `block_on` from a `cx.spawn` thread, instead of standing
-    /// up a fresh runtime (and thread pool) per message.
-    runtime: Option<Arc<tokio::runtime::Runtime>>,
-    /// Set to `true` by `Stop`/`Clear` to abort the in-flight agentic loop; the
-    /// background task polls this between tool-call rounds. Reset on each `Send`.
-    cancel: Arc<AtomicBool>,
+    services: Arc<EditorServices>,
+    jobs: JobOwner,
 }
 
 impl Model for ChatState {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|ev: &ChatEvent, _meta| match ev {
             ChatEvent::EditInput(s) => self.input = s.clone(),
-
-            ChatEvent::Status(s) => self.status = s.clone(),
-
             ChatEvent::Stop => {
-                // Signal the background loop to bail, then free the UI now so the
-                // user can type again without waiting for the in-flight round.
-                self.cancel.store(true, Ordering::Relaxed);
+                self.jobs.cancel();
                 self.sending = false;
                 self.status.clear();
                 self.messages.push(ChatMessage {
                     role: Role::Tool,
-                    text: "⏹ Stopped.".to_string(),
+                    text: "⏹ Stopped.".into(),
                 });
             }
-
             ChatEvent::Clear => {
-                // Abort anything in flight and reset the transcript.
-                self.cancel.store(true, Ordering::Relaxed);
+                self.jobs.cancel();
                 self.sending = false;
                 self.status.clear();
                 self.messages = vec![greeting()];
             }
-
-            ChatEvent::Receive(text) => {
+            ChatEvent::Command(request) => {
+                if self.jobs.accepts(&request.ticket) {
+                    request.handle_ui(cx, &self.params);
+                } else {
+                    request.reject();
+                }
+            }
+            ChatEvent::Receive(ticket, text) => {
+                if !self.jobs.finish(ticket) {
+                    return;
+                }
                 self.sending = false;
                 self.status.clear();
                 self.messages.push(ChatMessage {
@@ -197,26 +192,19 @@ impl Model for ChatState {
                     text: text.clone(),
                 });
             }
-
-            ChatEvent::ToolLog(text) => {
-                self.messages.push(ChatMessage {
-                    role: Role::Tool,
-                    text: text.clone(),
-                });
+            ChatEvent::ToolLog(ticket, text) => {
+                if self.jobs.accepts(ticket) {
+                    self.messages.push(ChatMessage {
+                        role: Role::Tool,
+                        text: text.clone(),
+                    });
+                }
             }
-
             ChatEvent::Send => {
                 let text = self.input.trim().to_string();
                 if text.is_empty() || self.sending {
                     return;
                 }
-                self.input.clear();
-                self.messages.push(ChatMessage {
-                    role: Role::User,
-                    text: text.clone(),
-                });
-
-                // Pull the latest provider/key/model from the shared settings on disk.
                 let cfg = AiConfig::load();
                 if let Some(err) = cfg.readiness_error() {
                     self.messages.push(ChatMessage {
@@ -225,32 +213,38 @@ impl Model for ChatState {
                     });
                     return;
                 }
-
-                let Some(rt) = self.runtime.clone() else {
-                    self.messages.push(ChatMessage {
-                        role: Role::Assistant,
-                        text: "Async runtime is unavailable; cannot reach the AI service."
-                            .to_string(),
-                    });
+                let Some(rt) = self.services.runtime.clone() else {
+                    self.status = "Async runtime unavailable.".into();
                     return;
                 };
-
+                let Some(permit) = NETWORK_WORKERS.try_acquire() else {
+                    self.status = "AI workers are busy. Try again after a request finishes.".into();
+                    return;
+                };
+                self.input.clear();
+                self.messages.push(ChatMessage {
+                    role: Role::User,
+                    text,
+                });
                 self.sending = true;
-                self.status = "Thinking…".to_string();
-                // Fresh run: clear any stale Stop from a previous request.
-                self.cancel.store(false, Ordering::Relaxed);
-
+                self.status = "Thinking…".into();
+                let ticket = self.jobs.start(None);
                 let params = self.params.clone();
-                let convo: Vec<(Role, String)> = self
+                let services = self.services.clone();
+                let convo = self
                     .messages
                     .iter()
                     .map(|m| (m.role, m.text.clone()))
                     .collect();
-                let cancel = self.cancel.clone();
-
                 cx.spawn(move |proxy| {
+                    let _permit = permit;
                     rt.block_on(super::llm::run_conversation(
-                        proxy, &params, &cfg, convo, cancel,
+                        proxy,
+                        &params,
+                        &cfg,
+                        convo,
+                        ticket,
+                        &services.client,
                     ));
                 });
             }
@@ -258,19 +252,22 @@ impl Model for ChatState {
     }
 }
 
-/// Build the AI chat panel. `params` is the live parameter set the tools drive.
-pub fn chat_panel(cx: &mut Context, params: Arc<SineParams>) {
-    ChatState {
-        messages: vec![greeting()],
-        input: String::new(),
-        sending: false,
-        status: String::new(),
-        params,
-        runtime: tokio::runtime::Runtime::new().ok().map(Arc::new),
-        cancel: Arc::new(AtomicBool::new(false)),
+impl ChatState {
+    pub fn new(params: Arc<SineParams>, services: Arc<EditorServices>) -> Self {
+        Self {
+            messages: vec![greeting()],
+            input: String::new(),
+            sending: false,
+            status: String::new(),
+            params,
+            services,
+            jobs: JobOwner::default(),
+        }
     }
-    .build(cx);
+}
 
+/// Disposable view binding the model installed at editor scope.
+pub fn chat_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             Label::new(cx, "AI SYNTH AGENT").class("chat-title");
@@ -334,15 +331,10 @@ pub fn chat_panel(cx: &mut Context, params: Arc<SineParams>) {
 mod tests {
     use super::*;
     fn state() -> ChatState {
-        ChatState {
-            messages: vec![greeting()],
-            input: String::new(),
-            sending: false,
-            status: String::new(),
-            params: Arc::new(SineParams::default()),
-            runtime: None,
-            cancel: Arc::new(AtomicBool::new(false)),
-        }
+        ChatState::new(
+            Arc::new(SineParams::default()),
+            Arc::new(EditorServices::default()),
+        )
     }
     fn change(state: &mut ChatState, event: ChatEvent) {
         let mut context = Context::new();
@@ -357,32 +349,69 @@ mod tests {
         state.sending = true;
         change(&mut state, ChatEvent::EditInput("hello".into()));
         change(&mut state, ChatEvent::Send);
-        assert_eq!(state.messages.len(), 1);
         assert_eq!(state.input, "hello");
     }
     #[test]
-    fn receive_and_tool_log_update_transcript_and_clear_busy_state() {
+    fn stop_restart_rejects_old_logs_and_reply_without_clearing_new_busy_state() {
         let mut state = state();
+        let old = state.jobs.start(None);
+        change(&mut state, ChatEvent::Stop);
+        let current = state.jobs.start(None);
         state.sending = true;
         state.status = "Thinking".into();
-        change(&mut state, ChatEvent::ToolLog("cutoff changed".into()));
-        change(&mut state, ChatEvent::Receive("done".into()));
+        let count = state.messages.len();
+        change(&mut state, ChatEvent::ToolLog(old.clone(), "stale".into()));
+        change(&mut state, ChatEvent::Receive(old, "stale failure".into()));
+        assert_eq!(state.messages.len(), count);
+        assert!(state.sending);
+        assert_eq!(state.status, "Thinking");
+        change(
+            &mut state,
+            ChatEvent::ToolLog(current.clone(), "applied".into()),
+        );
+        change(&mut state, ChatEvent::Receive(current, "done".into()));
         assert!(!state.sending);
-        assert!(state.status.is_empty());
-        assert_eq!(state.messages[1].role, Role::Tool);
-        assert_eq!(state.messages[2].role, Role::Assistant);
-        assert_eq!(state.messages[2].text, "done");
+        assert_eq!(state.messages.last().unwrap().text, "done");
     }
     #[test]
-    fn stop_and_clear_cancel_work_and_reset_transcript() {
+    fn clear_restart_and_close_invalidate_old_work() {
         let mut state = state();
-        state.sending = true;
-        change(&mut state, ChatEvent::Stop);
-        assert!(state.cancel.load(Ordering::Relaxed));
-        assert!(!state.sending);
-        assert_eq!(state.messages.last().unwrap().role, Role::Tool);
+        let old = state.jobs.start(None);
         change(&mut state, ChatEvent::Clear);
+        let current = state.jobs.start(None);
+        change(&mut state, ChatEvent::Receive(old, "stale".into()));
         assert_eq!(state.messages.len(), 1);
-        assert_eq!(state.messages[0].text, greeting().text);
+        drop(state);
+        assert!(!current.is_current());
+    }
+    #[test]
+    fn rebuilding_tab_views_preserves_transcript_input_and_job_until_editor_close() {
+        let mut context = Context::new();
+        let mut state = state();
+        state.input = "keep this draft".into();
+        state.messages.push(ChatMessage {
+            role: Role::User,
+            text: "kept message".into(),
+        });
+        let ticket = state.jobs.start(None);
+        state.sending = true;
+        state.build(&mut context);
+        // Vizia's backend normally registers this window before view removal.
+        context.windows.insert(Entity::root(), Default::default());
+        let first = VStack::new(&mut context, chat_panel).entity();
+        context.with_current(first, |cx| {
+            let visible = cx.data::<ChatState>().unwrap();
+            assert_eq!(visible.input, "keep this draft");
+            assert!(visible.sending);
+        });
+        context.remove(first);
+        let second = VStack::new(&mut context, chat_panel).entity();
+        context.remove(second);
+        let retained = context.data::<ChatState>().unwrap();
+        assert_eq!(retained.input, "keep this draft");
+        assert_eq!(retained.messages.last().unwrap().text, "kept message");
+        assert!(retained.sending && ticket.is_current());
+        drop(context);
+        assert!(!ticket.is_current());
     }
 }

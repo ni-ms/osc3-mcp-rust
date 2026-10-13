@@ -6,9 +6,10 @@ Run the full regression suite before committing:
 cargo test --workspace --locked
 ```
 
-Run static checks as well:
+Run formatting and static checks as well:
 
 ```sh
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked
 ```
 
@@ -24,11 +25,11 @@ needs the usual Rust dependencies and platform libraries used by the application
 | --- | --- |
 | DSP | ADSR timing and release, waveform phase/frequency, oscillator reset, unison bounds and normalization, filter frequency responses and stability, velocity, monotonic voice age, filter-envelope modulation, shared parameter smoothing |
 | Host integration | CLAP/VST3 identity, stereo layout, all 43 stable parameter IDs, initialization at multiple sample rates, silence, MIDI rendering and sample offsets, release, choke, reset, voice stealing, polyphony overflow, block-size consistency |
-| Real-time path | Allocation guard around actual `process`, including voice stealing and preview playback; peak publication and decay |
+| Real-time path | Fresh callback threads, replacement near EOF, rapid Play/Stop/Play, rate changes, full SPSC queues and control-side reclamation; allocation/deallocation guard around actual `process`, including voice stealing and preview playback; peak publication and decay |
 | AI and presets | Every parameter maps to a distinct Begin/Set/End host gesture, range clamping, numeric strings, invalid arguments, enum aliases, capture/apply consistency, disk roundtrip, filename sanitization, legacy schema defaults, future/malformed preset rejection |
 | AI transport | Provider settings/defaults, config migration and persistence, endpoints, authentication and JSON bodies, argument parsing, cancellation, mocked multi-round chat/tool execution, API errors, malformed responses, round cap, inline WAV upload and cloud matching |
 | Audio Copy | Stereo WAV downmix, metadata, 30-second limit, decode errors, separation length and bass detection, silent-band pruning, ML fallback, local timbre matching, preview mixing/resampling/stop/replay, decode → separate → match → serialize/apply workflow |
-| UI models | Tab selection/replacement, settings overlay navigation, chat busy/transcript/cancellation state, Audio Copy load/completion/error/cancel state and invalid stem indices |
+| UI models | Identified cancel/restart and reversed completion, upload generations, root-model retention through real view construction/removal, shutdown rejection, settings overlay navigation, chat busy/transcript/cancellation state, Audio Copy load/completion/error/cancel state and invalid stem indices |
 
 Unit tests live beside the implementation in `src/**/*tests.rs` and `src/tests.rs`.
 Public plugin integration tests live in `tests/plugin_integration.rs`; shared
@@ -48,6 +49,104 @@ relationships instead of snapshots that depend on platform rounding. Preserve
 host parameter IDs and plugin identity unless intentionally breaking compatibility.
 
 CI runs the workspace suite and static checks before building/releasing bundles.
+
+## Reliability phase evidence and contracts
+
+The October 12, 2026 baseline at `579234f` was 86 passing tests, Clippy completing
+with warnings, and formatting failing. Formatting-only changes were applied first;
+the isolated patch is retained for this session at
+`/private/tmp/tonemorph-formatting.patch`. Pre-change fixtures are documented in
+[tests/fixtures/README.md](tests/fixtures/README.md). Do not regenerate them from
+the changed implementation to make a comparison pass.
+
+`SineParams` remains the live host authority. Each editor initializes its chat and
+Audio Copy models above disposable tab content and shares one runtime/HTTP client.
+Each feature owns a `JobOwner`; workers hold weak-authority tickets with unique IDs,
+fresh cancellation and, for Audio Copy, a source generation. Stop, Clear, upload
+replacement and model destruction invalidate work. Both result presentation and
+command execution check identity; a stale command never emits a new host gesture.
+Local matching inherits the preset captured when Match was pressed.
+
+Process-wide admission permits at most two CPU tasks, four AI operations and two
+native file pickers, without a pending queue. A native picker is not interruptible
+by our cancellation token and retains its own permit until dismissed; it does not
+occupy CPU processing admission. Decode/local stages have a 60-second budget and
+separation 120 seconds, checked between packets/FFT stages. Decode retains the
+30-second cap and supports rates through 384 kHz, with a bounded codec packet.
+Separation/local matching reject inputs exceeding 11,520,000 samples or 384 kHz.
+Synchronous filesystem/codec calls themselves are not preemptible; these are
+cooperative limits, not hard wall-clock guarantees. Multi-instance performance
+under actual audio load remains unmeasured.
+
+HTTP connections have a 10-second deadline. Each request including body consumption
+has a 60-second deadline, cancellation is polled every 10 ms, and response bodies
+are capped at 4 MiB. Chat retains eight request rounds and Audio Copy six; these
+limits do not cap individual calls per response. Provider configuration still
+reloads when an operation starts. Credentials and running jobs remain outside host
+and preset state.
+
+Preview transport uses two preallocated SPSC queues of 32 slots. The callback owns
+the cursor/current clip and one pending command. It never takes the producer's
+control mutex and consumes at most 32 commands per block. When retirement is full,
+it retains ownership and defers replacement. Control-side reclamation destroys
+retired buffers on submissions/explicit reclamation; idle retention is bounded.
+Shutdown invalidates older auditions and guarantees silence at the next callback
+boundary, retaining payloads until they can be retired. Plugin destruction must
+follow stopped processing; retained clips/queues are destroyed on that lifecycle
+thread. Mono summation, 0.9 gain and nearest-sample resampling are unchanged.
+
+Tool arguments must be objects with recognized fields and required values. Numeric
+strings remain accepted; numeric integer inputs round to nearest, ties away from
+zero, while integer strings must parse as integers. Nonfinite/overflow values and
+unknown enums fail before gestures or disk writes. Finite range clamping and valid
+enum aliases remain supported. Entire preset documents are validated before the
+first gesture or save, retaining the historical flat formats and missing-field
+defaults. Preset reads consume at most 1 MiB plus a sentinel byte, including when
+a file grows during reading; oversized input is rejected before parsing.
+
+Commands have queued, applied, failed, timed-out and cancelled outcomes. UI handling
+acknowledges queueing only. After queue acknowledgement, the worker waits up to two
+seconds to observe requested unmodulated normalized atomics (tolerance `1e-6`);
+UI acknowledgement itself has a two-second deadline. A timed-out undelivered
+command is rejected when it eventually reaches the UI. A queued unresolved write
+blocks dependent reads, saves and later writes for that operation. Tests exercise
+both actual unmodified atomics and a deterministic simulated deferred host with a
+nondefault observed value; they do not establish host support.
+
+Readback proves only that the values were observed at that instant. It cannot prove
+a cross-parameter transaction, durable host state, automation recording, one DAW
+undo action, or unchanged values after acknowledgement. Stop does not retract
+host gestures already queued. Existing state reads/preset capture use effective
+modulated values, while application confirmation observes unmodulated base values;
+active host modulation may therefore produce a different captured patch. Reads of
+multiple atomics are not simultaneous snapshots. Real-host deferred application,
+inactive processing and active-automation behavior must be verified separately.
+Atomic persistence remains P13 work.
+
+Release bundling must explicitly select the plugin release profile, independently
+of the helper profile:
+
+```sh
+cargo run --locked --package xtask --release -- bundle osc3-mcp-rust --release --locked
+```
+
+Final native macOS CLAP/VST3 bundles were rebuilt and inspected, including matching all 17 Mach-O
+executable/data sections to the release library and checking the bundle signatures.
+Required plugin exports and executable permissions were also checked. This is
+packaging evidence, not host loading or distribution signing/notarization.
+CI keeps verification read-only and transfers its verified bundles to the existing
+master-only publishing job. No publication occurred during this implementation.
+
+Final verification for this phase: `cargo fmt --all -- --check` passed;
+`cargo test --workspace --locked` passed **131 tests** (115 library, 3 standalone,
+13 integration); `cargo clippy --workspace --all-targets --locked` completed with
+warnings, including upstream future-compatibility and existing UI/DSP lint warnings.
+The ignored manifest-key warnings are resolved. `git diff --check` passed.
+The standalone `--help` smoke check passed. A dummy-backend GUI launch first failed
+to create an OpenGL context inside the sandbox; with desktop access it reached
+editor/stylesheet initialization. The unbundled executable was not exposed to the
+available UI automation, so no visual interaction or native-dialog check is claimed.
+The test process was closed. DAW/device checks and sustained load remain external.
 
 ## Manual smoke checks
 

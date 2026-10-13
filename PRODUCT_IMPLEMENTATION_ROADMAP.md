@@ -3,7 +3,7 @@
 **Project:** `osc3-mcp-rust`  
 **Prepared:** October 7, 2026  
 **Development model:** One developer working part-time; planning assumption of approximately 10 hours per week  
-**Status:** Proposed implementation plan. Features and types described as additions do not exist until implemented and verified.  
+**Status:** Product backlog with the first reliability implementation (P03–P10) in place. External host/GUI acceptance remains open; later product additions are still proposed.
 **Product objective:** Help electronic music producers reach a useful, playable, editable sound through reference audio, controlled natural-language refinement, and dependable auditioning.
 
 This roadmap turns the product review into an implementation program. It covers engineering, interaction design, evaluation, distribution, and commercial validation. It is intended to be used as a backlog and a decision framework, rather than a promise to implement every feature regardless of evidence.
@@ -143,6 +143,37 @@ Avoid executing two alternative architecture rewrites from the documents indepen
 - Inventory exact locked dependency licenses, bundled assets and source obligations. The package's MIT declaration does not override dependency licenses.
 - Decide between compliant open-source commercial distribution and a verified permissive VST3 wrapper path. Estimate any wrapper migration independently; it is excluded from the ordinary milestone budget below.
 - Evaluate dependency maintenance risk through a small compatibility spike. Keep a working framework unless a demonstrated requirement makes replacement necessary.
+
+### 2.5 First reliability implementation — October 12, 2026
+
+The starting revision was `579234f`, with a clean working tree. The existing
+Google AI Studio, provider configuration, standalone configuration and UI additions
+were already present and were preserved. No commits or publication were performed.
+No `AGENTS.md` was present. The initial checks were: 86 tests passing (70 library,
+3 standalone, 13 integration), Clippy completing with warnings, and formatting
+failing. Four HTTP tests first encountered sandbox restrictions on localhost;
+they passed with local mock-server access. No live provider calls were used.
+Mechanical formatting was applied and captured separately before behavioral edits.
+Final automated verification passed 131 tests (115 library, 3 standalone, 13
+integration), formatting and Clippy (with warnings). Standalone CLI smoke passed;
+a dummy-backend launch reached editor initialization, but visual interaction
+could not be verified through the available UI automation.
+
+| Packages | Implemented evidence | Remaining acceptance |
+| --- | --- | --- |
+| P03 | Independent original identity/43-ID checks retained; static nondefault v1/v2/unversioned presets, fixed normalized host gestures and six pre-change audio captures | Existing DAW-project recall in the supported host matrix |
+| P04 | Ignored manifest keys removed; Windows linker moved to Cargo configuration; CI formatting, explicit locked release bundles and separate read-only verification/publishing jobs; native macOS bundle inspection | Windows native/cross build and clean-machine CLAP/VST3 loading |
+| P05 | Coherent bounded commands, callback-owned position, preallocated SPSC queues, control-side reclamation, saturation/EOF/restart/rate/shutdown tests and fresh-thread allocation/deallocation guards | Actual DAW/device lifecycle and listening checks |
+| P06–P07 | Root editor feature models and shared services, unique jobs/fresh tokens/source generations, checked command/result boundaries, off-thread local matching from the click-time preset; headless view reconstruction, reverse completion, cancel/restart and model destruction regressions | Visual tab switching and editor closure during native work |
+| P08 | Shared bounded HTTP client, cancellable request/body deadlines and response cap; process-wide CPU/network/picker admission, stage cancellation and explicit clip/time limits | Sustained multi-instance CPU/memory and callback measurements; native picker remains synchronous until dismissed |
+| P09 | Strict object/required-field/number/integer/enum/preset/envelope validation before side effects; historical valid aliases, numeric strings, integer rounding and preset fixtures retained | Provider-specific live smoke checks |
+| P10 | Identified UI commands acknowledge queueing, bounded atomic readback distinguishes application/timeout/failure; dependent reads/saves wait or fail; deterministic simulated deferred-host write/read/save checks | CLAP/VST3 deferred edits, inactive processing and active automation in real hosts |
+
+This is a reliability foundation toward the alpha, not completion of M1 or Gate A.
+No proposals, locks, undo, new synthesis or advanced matching were added. See
+[TESTING.md](TESTING.md) for ownership, budgets, final verification and host limits.
+The next ready implementation package is **P11**, canonical parameter access and
+compatibility adapters; keep the external acceptance checks above open alongside it.
 
 ## 3. Delivery Milestones and Part-Time Budget
 
@@ -696,10 +727,10 @@ A snapshot read from several atomic parameters is not inherently a simultaneous 
 
 ### 9.4 Real-time and multi-instance suite
 
-- [ ] Fresh-thread first preview, not only a prewarmed thread.
-- [ ] Replacement at EOF, repeated restart and different sample rates.
-- [ ] Full command/retirement queues, with documented bounded fallback.
-- [ ] No callback allocation or deallocation, including final buffer reclamation.
+- [x] Fresh-thread first preview, not only a prewarmed thread. (Debug regression evidence; host smoke remains open.)
+- [x] Replacement at EOF, repeated restart and different sample rates. (Debug regression evidence; host smoke remains open.)
+- [x] Full command/retirement queues, with documented bounded fallback. (Debug regression evidence; host smoke remains open.)
+- [x] No callback allocation or deallocation, including final buffer reclamation. (Debug regression evidence; host smoke remains open.)
 - [ ] Maximum host voices/unison plus keyboard audition and automation.
 - [ ] Several plugin instances while matching runs in the background.
 - [ ] Measured callback deadline margin at selected buffer sizes/sample rates.

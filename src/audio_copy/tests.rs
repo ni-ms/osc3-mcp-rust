@@ -1,7 +1,7 @@
 use super::{
     analyze,
     decode::{Clip, load_clip},
-    playback::PreviewPlayer,
+    playback::{PreviewPlayback, PreviewPlayer},
     separate::{self, Engine, Stem, StemKind},
 };
 use crate::{
@@ -147,45 +147,42 @@ fn local_matching_empty_silent_and_short_stems_returns_valid_patch() {
         assert!(serde_json::to_value(p).is_ok());
     }
 }
-fn mix(player: &PreviewPlayer, len: usize, sr: f32) -> Vec<Vec<f32>> {
+fn mix(playback: &mut PreviewPlayback, len: usize, sr: f32) -> Vec<Vec<f32>> {
     let mut channels = vec![vec![0.1; len]; 2];
-    with_buffer(&mut channels, |b| player.mix_into(b, sr));
+    with_buffer(&mut channels, |b| playback.mix_into(b, sr));
     channels
 }
 #[test]
 fn preview_mixes_stereo_and_tracks_cursor_across_blocks() {
-    let p = PreviewPlayer::new();
-    p.set_buffer(Arc::new(vec![1.0, 0.5, -0.5]), 16000);
-    p.play();
-    let a = mix(&p, 2, 16000.0);
+    let (p, mut playback) = PreviewPlayer::channel();
+    p.audition(Arc::new(vec![1.0, 0.5, -0.5]), 16000).unwrap();
+    let a = mix(&mut playback, 2, 16000.0);
     assert_eq!(a[0], a[1]);
     assert!((a[0][0] - 1.0).abs() < 1e-6);
     assert!((a[0][1] - 0.55).abs() < 1e-6);
-    let b = mix(&p, 2, 16000.0);
+    let b = mix(&mut playback, 2, 16000.0);
     assert!((b[0][0] + 0.35).abs() < 1e-6);
     assert_eq!(b[0][1], 0.1);
-    assert_eq!(mix(&p, 2, 16000.0)[0], [0.1, 0.1]);
-    p.play();
-    assert!((mix(&p, 1, 16000.0)[0][0] - 1.0).abs() < 1e-6);
+    assert_eq!(mix(&mut playback, 2, 16000.0)[0], [0.1, 0.1]);
+    p.play().unwrap();
+    assert!((mix(&mut playback, 1, 16000.0)[0][0] - 1.0).abs() < 1e-6);
 }
 #[test]
 fn preview_resamples_and_stop_preserves_existing_audio() {
-    let p = PreviewPlayer::new();
-    p.set_buffer(Arc::new(vec![0.0, 1.0]), 8000);
-    p.play();
-    let audio = mix(&p, 4, 16000.0);
+    let (p, mut playback) = PreviewPlayer::channel();
+    p.audition(Arc::new(vec![0.0, 1.0]), 8000).unwrap();
+    let audio = mix(&mut playback, 4, 16000.0);
     assert_eq!(audio[0], [0.1, 0.1, 1.0, 1.0]);
-    p.stop();
-    assert_eq!(mix(&p, 2, 16000.0)[0], [0.1, 0.1]);
+    p.stop().unwrap();
+    assert_eq!(mix(&mut playback, 2, 16000.0)[0], [0.1, 0.1]);
 }
 #[test]
 fn preview_without_samples_or_with_empty_buffer_is_safe() {
-    let p = PreviewPlayer::new();
-    p.play();
-    assert_eq!(mix(&p, 2, 44100.0)[0], [0.1, 0.1]);
-    p.set_buffer(Arc::new(vec![]), 0);
-    p.play();
-    assert_eq!(mix(&p, 2, 0.0)[0], [0.1, 0.1]);
+    let (p, mut playback) = PreviewPlayer::channel();
+    p.play().unwrap();
+    assert_eq!(mix(&mut playback, 2, 44100.0)[0], [0.1, 0.1]);
+    p.audition(Arc::new(vec![]), 0).unwrap();
+    assert_eq!(mix(&mut playback, 2, 0.0)[0], [0.1, 0.1]);
 }
 #[test]
 fn upload_separate_match_and_preset_pipeline() {
@@ -203,7 +200,9 @@ fn upload_separate_match_and_preset_pipeline() {
     let serialized = serde_json::to_string(&patch).unwrap();
     let restored: PresetData = serde_json::from_str(&serialized).unwrap();
     let mut events = vec![];
-    restored.apply(&SineParams::default(), &mut |e| events.push(e));
+    restored
+        .apply(&SineParams::default(), &mut |e| events.push(e))
+        .unwrap();
     assert_eq!(events.len(), 129);
     assert_eq!(restored.name, "AudioCopy — Bass");
 }

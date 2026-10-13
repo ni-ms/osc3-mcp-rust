@@ -7,8 +7,8 @@
 //! mutates state in `draw`; it just samples the atomic every frame, so the two
 //! threads never contend.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::vizia::vg;

@@ -1,6 +1,6 @@
 //! Source separation into auditionable, heuristically-labeled stems.
 //!
-//! The shipping engine is [`DspSeparator`]: a pure-Rust STFT pipeline that does
+//! The shipping engine is a pure-Rust STFT pipeline that does
 //! harmonic/percussive source separation (median-filtered soft masks, after
 //! Fitzgerald 2010) and then frequency-band masking, producing a small fixed set
 //! of labeled stems. [`MlSeparator`] is a stub behind the same [`Separator`]
@@ -45,15 +45,6 @@ pub trait Separator {
     fn separate(&self, clip: &Clip) -> Result<Vec<Stem>, String>;
 }
 
-/// Local DSP separation (default, ships now).
-pub struct DspSeparator;
-
-impl Separator for DspSeparator {
-    fn separate(&self, clip: &Clip) -> Result<Vec<Stem>, String> {
-        dsp_separate(clip)
-    }
-}
-
 /// Placeholder ML backend. Not wired yet — returns an error so the UI can fall
 /// back to DSP and tell the user. Future: `ort` + a Demucs-class model.
 pub struct MlSeparator;
@@ -73,13 +64,23 @@ pub enum Engine {
 
 /// Run the chosen engine, falling back to DSP if the ML stub is unavailable. The
 /// optional `String` is a user-facing note (e.g. the fallback reason).
+#[cfg(test)]
 pub fn separate(engine: Engine, clip: &Clip) -> Result<(Vec<Stem>, Option<String>), String> {
+    separate_cancellable(engine, clip, &|| false)
+}
+
+pub fn separate_cancellable(
+    engine: Engine,
+    clip: &Clip,
+    stopped: &impl Fn() -> bool,
+) -> Result<(Vec<Stem>, Option<String>), String> {
+    check_stopped(stopped)?;
     match engine {
-        Engine::Dsp => Ok((DspSeparator.separate(clip)?, None)),
+        Engine::Dsp => Ok((dsp_separate_cancellable(clip, stopped)?, None)),
         Engine::Ml => match MlSeparator.separate(clip) {
             Ok(stems) => Ok((stems, None)),
             Err(reason) => {
-                let stems = DspSeparator.separate(clip)?;
+                let stems = dsp_separate_cancellable(clip, stopped)?;
                 Ok((stems, Some(format!("{reason} Using DSP instead."))))
             }
         },
@@ -111,7 +112,19 @@ fn rms(sig: &[f32]) -> f32 {
     (sum_sq / sig.len() as f32).sqrt()
 }
 
-fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
+fn check_stopped(stopped: &impl Fn() -> bool) -> Result<(), String> {
+    if stopped() {
+        Err("Processing stopped or exceeded its time budget.".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn dsp_separate_cancellable(clip: &Clip, stopped: &impl Fn() -> bool) -> Result<Vec<Stem>, String> {
+    check_stopped(stopped)?;
+    if clip.sample_rate == 0 || clip.sample_rate > 384_000 || clip.samples.len() > 30 * 384_000 {
+        return Err("Clip exceeds the processing budget.".into());
+    }
     let sr = clip.sample_rate;
     let signal = clip.samples.as_slice();
     let n = signal.len();
@@ -135,6 +148,7 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
     let mut scratch = vec![zero; FRAME];
 
     for t in 0..num_frames {
+        check_stopped(stopped)?;
         let start = t * HOP;
         for (i, (slot, &w)) in scratch.iter_mut().zip(window.iter()).enumerate() {
             let idx = start + i;
@@ -157,7 +171,9 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
 
     // Harmonic: median along the time axis for each frequency bin.
     for k in 0..nbins {
+        check_stopped(stopped)?;
         for t in 0..num_frames {
+            check_stopped(stopped)?;
             med.clear();
             for d in 0..(2 * MEDIAN_HALF + 1) {
                 let tt = (t as isize + d as isize - MEDIAN_HALF as isize)
@@ -170,6 +186,7 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
 
     // Percussive: median along the frequency axis for each frame.
     for t in 0..num_frames {
+        check_stopped(stopped)?;
         let mbase = t * nbins;
         for k in 0..nbins {
             med.clear();
@@ -184,6 +201,9 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
 
     // Soft (power) Wiener-style masks: h²/(h²+p²), p²/(h²+p²).
     for i in 0..num_frames * nbins {
+        if i % 4096 == 0 {
+            check_stopped(stopped)?;
+        }
         let h = hmask[i];
         let p = pmask[i];
         let denom = h * h + p * p + 1e-9;
@@ -196,6 +216,7 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
     let out_len = n;
     let mut norm = vec![0.0f32; out_len];
     for t in 0..num_frames {
+        check_stopped(stopped)?;
         let start = t * HOP;
         for (i, &w) in window.iter().enumerate() {
             let idx = start + i;
@@ -210,16 +231,21 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
 
     // Reconstruct one stem = (harmonic|percussive mask) × [lo, hi) band mask.
     let mut recon_buf = vec![zero; FRAME];
-    let mut reconstruct = |use_harm: bool, lo: f32, hi: f32| -> Vec<f32> {
+    let mut reconstruct = |use_harm: bool, lo: f32, hi: f32| -> Result<Vec<f32>, String> {
         let mut out = vec![0.0f32; out_len];
         for t in 0..num_frames {
+            check_stopped(stopped)?;
             let fbase = t * FRAME;
             let mbase = t * nbins;
             for kk in 0..FRAME {
                 // Mirror the upper half onto the half-spectrum mask so the
                 // masked spectrum stays conjugate-symmetric (→ real iFFT).
                 let k = if kk <= half { kk } else { FRAME - kk };
-                let base = if use_harm { hmask[mbase + k] } else { pmask[mbase + k] };
+                let base = if use_harm {
+                    hmask[mbase + k]
+                } else {
+                    pmask[mbase + k]
+                };
                 let freq = k as f32 * bin_hz;
                 let bandm = if freq >= lo && freq < hi { 1.0 } else { 0.0 };
                 recon_buf[kk] = frames[fbase + kk] * (base * bandm);
@@ -238,7 +264,8 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
                 *o /= *nrm;
             }
         }
-        out
+        check_stopped(stopped)?;
+        Ok(out)
     };
 
     let nyquist = sr as f32 / 2.0;
@@ -250,7 +277,13 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
         ("Keys / pluck", true, 250.0, 2000.0, StemKind::Harmonic),
         ("Lead / bright", true, 2000.0, nyquist, StemKind::Harmonic),
         ("Kick / low perc", false, 0.0, 1500.0, StemKind::Percussive),
-        ("Hi-hats / cymbals", false, 1500.0, nyquist, StemKind::Percussive),
+        (
+            "Hi-hats / cymbals",
+            false,
+            1500.0,
+            nyquist,
+            StemKind::Percussive,
+        ),
     ];
 
     // Always offer the unprocessed mix first.
@@ -262,7 +295,7 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
     }];
 
     for (label, harm, lo, hi, kind) in defs {
-        let sig = reconstruct(harm, lo, hi);
+        let sig = reconstruct(harm, lo, hi)?;
         // Drop near-silent bands so the list isn't cluttered with empty stems.
         if rms(&sig) > 0.04 * full_rms {
             stems.push(Stem {
@@ -275,4 +308,34 @@ fn dsp_separate(clip: &Clip) -> Result<Vec<Stem>, String> {
     }
 
     Ok(stems)
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn cancellation_between_fft_stages_stops_work_and_ml_fallback() {
+        let clip = Clip {
+            name: "cancel.wav".into(),
+            samples: Arc::new(vec![0.1; 8192]),
+            sample_rate: 16000,
+            duration_secs: 0.512,
+        };
+        for engine in [Engine::Dsp, Engine::Ml] {
+            let checks = Cell::new(0);
+            let stopped = || {
+                checks.set(checks.get() + 1);
+                checks.get() == 12
+            };
+            assert!(
+                separate_cancellable(engine, &clip, &stopped)
+                    .err()
+                    .unwrap()
+                    .contains("stopped")
+            );
+            assert_eq!(checks.get(), 12);
+        }
+    }
 }

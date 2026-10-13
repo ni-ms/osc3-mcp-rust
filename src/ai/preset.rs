@@ -6,12 +6,14 @@
 //! back by emitting [`RawParamEvent`]s.
 
 use crate::SineParams;
-use crate::ai::bridge::{emit_set, id_to_mode, id_to_wave, mode_to_id, wave_to_id};
+use crate::ai::bridge::{ParameterWrite, emit_set, id_to_mode, id_to_wave, mode_to_id, wave_to_id};
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use vizia_plug::widgets::RawParamEvent;
 
 const SCHEMA_VERSION: u32 = 2;
+pub(crate) const MAX_PRESET_BYTES: usize = 1024 * 1024;
 
 // Defaults for the v2 filter-envelope fields so v1 presets (which lack them)
 // still load. `filter_env_amount` defaults to 0 (envelope disabled), and the
@@ -157,7 +159,14 @@ impl PresetData {
     }
 
     /// Apply this snapshot to the live parameters by emitting `RawParamEvent`s.
-    pub fn apply(&self, p: &SineParams, emit: &mut impl FnMut(RawParamEvent)) {
+    pub fn apply(
+        &self,
+        p: &SineParams,
+        emit: &mut impl FnMut(RawParamEvent),
+    ) -> Result<(), String> {
+        // Validate the entire snapshot before the first gesture, including
+        // fields near the end that previously allowed partial invalid loads.
+        self.writes(p)?;
         emit_set(&p.osc1.waveform, id_to_wave(&self.waveform1), emit);
         emit_set(&p.osc1.frequency, self.frequency1, emit);
         emit_set(&p.osc1.detune, self.detune1, emit);
@@ -206,6 +215,23 @@ impl PresetData {
         emit_set(&p.filter_env.decay, self.filter_decay, emit);
         emit_set(&p.filter_env.sustain, self.filter_sustain, emit);
         emit_set(&p.filter_env.release, self.filter_release, emit);
+        Ok(())
+    }
+
+    pub fn writes(&self, p: &SineParams) -> Result<Vec<ParameterWrite>, String> {
+        if self.schema_version > SCHEMA_VERSION {
+            return Err(format!(
+                "preset '{}' uses schema version {} but this build supports up to {SCHEMA_VERSION}",
+                self.name, self.schema_version
+            ));
+        }
+        let value = serde_json::to_value(self).map_err(|e| format!("serialize preset: {e}"))?;
+        let object = value.as_object().ok_or("expected complete preset object")?;
+        object
+            .iter()
+            .filter(|(name, _)| !["name", "schema_version"].contains(&name.as_str()))
+            .map(|(name, value)| ParameterWrite::new(p, name, value))
+            .collect()
     }
 }
 
@@ -246,13 +272,16 @@ pub fn save(p: &SineParams, name: &str) -> Result<PathBuf, String> {
     save_in(&presets_dir(), p, name)
 }
 
-fn save_in(dir: &Path, p: &SineParams, name: &str) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("create presets dir: {e}"))?;
-
+pub(crate) fn save_in(dir: &Path, p: &SineParams, name: &str) -> Result<PathBuf, String> {
     let mut data = PresetData::capture(p);
     data.name = name.to_string();
+    save_snapshot_in(dir, &data)
+}
 
-    let path = dir.join(format!("{}.json", sanitize(name)));
+pub(crate) fn save_snapshot_in(dir: &Path, data: &PresetData) -> Result<PathBuf, String> {
+    data.writes(&SineParams::default())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create presets dir: {e}"))?;
+    let path = dir.join(format!("{}.json", sanitize(&data.name)));
     let json = serde_json::to_string_pretty(&data).map_err(|e| format!("serialize: {e}"))?;
     std::fs::write(&path, json).map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(path)
@@ -263,19 +292,31 @@ pub fn load(name: &str) -> Result<PresetData, String> {
     load_in(&presets_dir(), name)
 }
 
-fn load_in(dir: &Path, name: &str) -> Result<PresetData, String> {
+pub(crate) fn load_in(dir: &Path, name: &str) -> Result<PresetData, String> {
     let path = dir.join(format!("{}.json", sanitize(name)));
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let file = std::fs::File::open(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = read_preset_text(file, &path)?;
     let data: PresetData =
         serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
-    if data.schema_version > SCHEMA_VERSION {
+    data.writes(&SineParams::default())?;
+    Ok(data)
+}
+
+/// The extra sentinel byte detects overflow even if a preset grows during the
+/// read. Cap before UTF-8 decoding and JSON parsing; metadata alone is not a cap.
+fn read_preset_text(reader: impl Read, path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_PRESET_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("read {}: {error}", path.display()))?;
+    if bytes.len() > MAX_PRESET_BYTES {
         return Err(format!(
-            "preset '{name}' uses schema version {} but this build supports up to {SCHEMA_VERSION}",
-            data.schema_version
+            "preset {} exceeds the 1 MiB input limit",
+            path.display()
         ));
     }
-    Ok(data)
+    String::from_utf8(bytes).map_err(|error| format!("read {}: {error}", path.display()))
 }
 
 /// Names (file stems) of all saved presets.
@@ -283,7 +324,7 @@ pub fn list() -> Vec<String> {
     list_in(&presets_dir())
 }
 
-fn list_in(dir: &Path) -> Vec<String> {
+pub(crate) fn list_in(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };

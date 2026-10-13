@@ -7,15 +7,14 @@
 //! `google/gemini-2.5-flash`). Tool-incapable or audio-incapable models will
 //! return an API error that surfaces in the status line.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::jobs::JobTicket;
 
 use base64::Engine;
 use serde_json::{Value, json};
 use vizia_plug::vizia::prelude::*;
 
 use crate::SineParams;
-use crate::ai::llm::AiConfig;
+use crate::ai::llm::{AiConfig, request_response};
 use crate::ai::tools;
 
 use super::separate::Stem;
@@ -38,30 +37,39 @@ fn system_prompt() -> &'static str {
     )
 }
 
-/// OpenAI tool-call arguments arrive as a JSON *string*; parse it back to a
-/// `Value` (tolerating an already-parsed object or a missing/empty field).
-fn parse_arguments(raw: &Value) -> Value {
-    match raw {
-        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-        Value::Object(_) => raw.clone(),
-        _ => json!({}),
-    }
+fn parse_arguments(raw: &Value) -> Result<Value, String> {
+    tools::parse_arguments(raw)
 }
 
 /// Run the AI match for `stem`. Always ends by emitting `MatchDone` so the UI
-/// clears its busy state.
+/// clears its busy state. Obsolete operations exit without publishing results.
 pub async fn match_cloud(
     proxy: &mut ContextProxy,
     params: &SineParams,
     cfg: &AiConfig,
     stem: &Stem,
-    cancel: Arc<AtomicBool>,
+    ticket: JobTicket,
+    client: &reqwest::Client,
 ) {
+    if !ticket.is_current() {
+        return;
+    }
     if let Some(err) = cfg.readiness_error() {
-        let _ = proxy.emit(AudioCopyEvent::MatchDone(err));
+        let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), err));
         return;
     }
 
+    if stem.sample_rate == 0
+        || stem.samples.len() > stem.sample_rate as usize * 30
+        || stem.samples.iter().any(|sample| !sample.is_finite())
+    {
+        let _ = proxy.emit(AudioCopyEvent::MatchDone(
+            ticket.clone(),
+            "Audio input must be finite, have a valid sample rate, and be at most 30 seconds"
+                .into(),
+        ));
+        return;
+    }
     let model = cfg.request_model();
 
     let wav = encode_wav_mono(&stem.samples, stem.sample_rate, UPLOAD_SR);
@@ -83,10 +91,10 @@ pub async fn match_cloud(
         }),
     ];
 
-    let client = reqwest::Client::new();
+    let mut executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::AudioCopy);
 
     for _ in 0..MAX_ROUNDS {
-        if cancel.load(Ordering::Relaxed) {
+        if !ticket.is_current() {
             return;
         }
 
@@ -97,30 +105,12 @@ pub async fn match_cloud(
             "temperature": cfg.temperature,
         });
 
-        let resp = match cfg.build_chat_request(&client, &body).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = proxy.emit(AudioCopyEvent::MatchDone(format!("Network error: {e}")));
-                return;
-            }
-        };
-
-        if !resp.status().is_success() {
-            let code = resp.status();
-            let detail = resp.text().await.unwrap_or_default();
-            let detail = detail.chars().take(300).collect::<String>();
-            let _ = proxy.emit(AudioCopyEvent::MatchDone(
-                cfg.api_error(code.as_u16(), &detail),
-            ));
-            return;
-        }
-
-        let payload: Value = match resp.json().await {
-            Ok(j) => j,
-            Err(e) => {
-                let _ = proxy.emit(AudioCopyEvent::MatchDone(format!(
-                    "Could not parse response: {e}"
-                )));
+        let payload = match request_response(client, cfg, &body, &ticket).await {
+            Ok(payload) => payload,
+            Err(error) => {
+                if ticket.is_current() {
+                    let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), error));
+                }
                 return;
             }
         };
@@ -138,11 +128,11 @@ pub async fn match_cloud(
             } else {
                 text
             };
-            let _ = proxy.emit(AudioCopyEvent::MatchDone(reply));
+            let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), reply));
             return;
         }
 
-        if cancel.load(Ordering::Relaxed) {
+        if !ticket.is_current() {
             return;
         }
 
@@ -151,8 +141,13 @@ pub async fn match_cloud(
         for call in &tool_calls {
             let id = call["id"].as_str().unwrap_or_default();
             let name = call["function"]["name"].as_str().unwrap_or_default();
-            let args = parse_arguments(&call["function"]["arguments"]);
-            let result = tools::dispatch(proxy, params, name, &args);
+            let result = match parse_arguments(&call["function"]["arguments"]) {
+                Ok(args) => executor.dispatch(proxy, name, &args).await,
+                Err(error) => tools::CommandOutcome::Failed(error).value(),
+            };
+            if !ticket.is_current() {
+                return;
+            }
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": id,
@@ -162,6 +157,7 @@ pub async fn match_cloud(
     }
 
     let _ = proxy.emit(AudioCopyEvent::MatchDone(
+        ticket.clone(),
         "Stopped after too many tool calls.".to_string(),
     ));
 }

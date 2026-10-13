@@ -16,3 +16,6 @@ pub mod tools;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod compatibility_tests;

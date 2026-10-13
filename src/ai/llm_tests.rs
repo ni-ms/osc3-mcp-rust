@@ -81,24 +81,31 @@ fn requests_have_correct_body_endpoint_and_provider_auth() {
 #[test]
 fn tool_arguments_accept_string_object_and_bad_input() {
     assert_eq!(
-        parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)),
+        parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)).unwrap(),
         json!({"parameter":"attack","value":"0.5"})
     );
-    assert_eq!(parse_arguments(&json!({"value": 3})), json!({"value": 3}));
+    assert_eq!(
+        parse_arguments(&json!({"value": 3})).unwrap(),
+        json!({"value": 3})
+    );
     for raw in [json!(null), json!("bad"), json!("")] {
-        assert_eq!(parse_arguments(&raw), json!({}));
+        assert!(parse_arguments(&raw).is_err());
     }
 }
 #[test]
 fn cancelled_conversation_sends_no_request_or_events() {
     let (mut proxy, events) = crate::ai::tests::proxy();
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
+    owner.cancel();
     runtime.block_on(run_conversation(
         &mut proxy,
         &SineParams::default(),
         &AiConfig::default(),
         vec![],
-        Arc::new(AtomicBool::new(true)),
+        ticket,
+        &reqwest::Client::new(),
     ));
     assert!(events.0.lock().unwrap().is_empty());
 }
@@ -111,25 +118,29 @@ fn conversation(responses: Vec<(u16, String)>) -> (Vec<Value>, Vec<String>, usiz
         ollama_url: url,
         ..AiConfig::default()
     };
-    let (mut proxy, events) = crate::ai::tests::proxy();
+    let params = std::sync::Arc::new(SineParams::default());
+    let (mut proxy, events) = crate::ai::tests::executing_proxy(params.clone());
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(run_conversation(
             &mut proxy,
-            &SineParams::default(),
+            &params,
             &cfg,
             vec![
                 (Role::User, "make a bass".into()),
                 (Role::Tool, "internal log".into()),
             ],
-            Arc::new(AtomicBool::new(false)),
+            ticket,
+            &reqwest::Client::new(),
         ));
     let requests = worker.join().unwrap();
     let mut replies = vec![];
     let mut writes = 0;
     for event in events.0.lock().unwrap().iter_mut() {
         event.map(|event: &ChatEvent, _| {
-            if let ChatEvent::Receive(text) = event {
+            if let ChatEvent::Receive(_, text) = event {
                 replies.push(text.clone());
             }
         });
@@ -149,7 +160,7 @@ fn reply(message: Value) -> String {
 }
 fn tool_turn() -> String {
     reply(
-        json!({"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"set_parameter","arguments":"{\"parameter\":\"filter_cutoff\",\"value\":800}"}}]}),
+        json!({"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"set_parameter","arguments":"{\"parameter\":\"filter_cutoff\",\"value\":20000}"}}]}),
     )
 }
 #[test]
@@ -173,7 +184,7 @@ fn conversation_executes_tool_then_returns_final_reply() {
     assert_eq!(tool["tool_call_id"], "call-1");
     assert_eq!(
         serde_json::from_str::<Value>(tool["content"].as_str().unwrap()).unwrap()["status"],
-        "ok"
+        "applied"
     );
 }
 #[test]
@@ -249,4 +260,169 @@ fn google_settings_roundtrip_independently_and_require_google_credentials() {
         assert!(message.contains("Google AI Studio"));
         assert!(!message.contains("OpenRouter"));
     }
+}
+
+#[test]
+fn structurally_invalid_success_responses_never_dispatch_tools() {
+    for payload in [
+        json!({}),
+        json!({"choices":[]}),
+        json!({"choices":[{"message":{}}]}),
+        json!({"choices":[{"message":{"content":42}}]}),
+        json!({"choices":[{"message":{"content":"hi","tool_calls":{}}}]}),
+        json!({"choices":[{"message":{"tool_calls":[{"function":{"name":"save_preset","arguments":{}}}]}}]}),
+    ] {
+        assert!(validate_response(&payload).is_err());
+        let (_, replies, writes) = conversation(vec![(200, payload.to_string())]);
+        assert_eq!(writes, 0);
+        assert!(replies[0].contains("Invalid AI response"));
+    }
+}
+
+#[test]
+fn malformed_tool_arguments_are_failed_and_opaque_metadata_is_echoed() {
+    let assistant = json!({
+        "role":"assistant", "content":null,
+        "provider_extension":{"opaque":"preserve this"},
+        "tool_calls":[{"id":"bad-args","type":"function",
+            "extra_content":{"google":{"thought_signature":"opaque signature"}},
+            "function":{"name":"save_preset","arguments":"{"}}]
+    });
+    let (requests, replies, writes) = conversation(vec![
+        (200, reply(assistant.clone())),
+        (200, reply(json!({"content":"Invalid input handled"}))),
+    ]);
+    assert_eq!(writes, 0);
+    assert_eq!(replies, ["Invalid input handled"]);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[2], assistant);
+    let result: Value = serde_json::from_str(messages[3]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result["status"], "failed");
+    assert!(result["error"].as_str().unwrap().contains("argument JSON"));
+}
+
+fn stalled_http_response(
+    body_started: bool,
+) -> (
+    String,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = vec![];
+        let mut scratch = [0; 4096];
+        loop {
+            let count = stream.read(&mut scratch).unwrap();
+            assert!(count > 0);
+            bytes.extend_from_slice(&scratch[..count]);
+            if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&bytes[..end]);
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|value| value.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                if bytes.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        if body_started {
+            stream.write_all(b"HTTP/1.1 200 Test\r\nContent-Length: 100\r\nContent-Type: application/json\r\n\r\n{").unwrap();
+        }
+        ready_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    });
+    (url, ready_rx, release_tx, worker)
+}
+
+#[test]
+fn cancellation_drops_stalled_header_and_body_waits_and_allows_restart() {
+    for body_started in [false, true] {
+        let (url, ready, release, server) = stalled_http_response(body_started);
+        let cfg = AiConfig {
+            provider: AiProvider::Ollama,
+            ollama_url: url,
+            ..AiConfig::default()
+        };
+        let mut owner = crate::jobs::JobOwner::default();
+        let ticket = owner.start(None);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let worker = runtime.spawn(async move {
+            request_response(
+                &reqwest::Client::new(),
+                &cfg,
+                &json!({"messages":[]}),
+                &ticket,
+            )
+            .await
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        owner.cancel();
+        let replacement = owner.start(None);
+        let result = runtime
+            .block_on(async { tokio::time::timeout(Duration::from_secs(1), worker).await })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.unwrap_err(), "Request cancelled");
+        assert!(replacement.is_current());
+        // The server remained stalled throughout cancellation.
+        release.send(()).unwrap();
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn stalled_body_wait_times_out_with_explicit_deadline() {
+    let (url, ready, release, server) = stalled_http_response(true);
+    let cfg = AiConfig {
+        provider: AiProvider::Ollama,
+        ollama_url: url,
+        ..AiConfig::default()
+    };
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let worker = runtime.spawn(async move {
+        request_response_with_timeout(
+            &reqwest::Client::new(),
+            &cfg,
+            &json!({"messages":[]}),
+            &ticket,
+            Duration::from_millis(100),
+        )
+        .await
+    });
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    let result = runtime
+        .block_on(async { tokio::time::timeout(Duration::from_secs(1), worker).await })
+        .unwrap()
+        .unwrap();
+    assert!(result.unwrap_err().contains("timed out"));
+    release.send(()).unwrap();
+    server.join().unwrap();
 }

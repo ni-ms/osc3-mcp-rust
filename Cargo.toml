@@ -14,7 +14,7 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["a
 vizia_plug = { git = "https://github.com/vizia/vizia-plug.git", branch = "main" }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.143"
-tokio = { version = "1.48.0", features = ["rt-multi-thread"] }
+tokio = { version = "1.48.0", features = ["rt-multi-thread", "sync", "time"] }
 reqwest = { version = "0.13.0-rc.1", default-features = false, features = ["json", "native-tls"] }
 dirs = "5"
 
@@ -27,7 +27,7 @@ dirs = "5"
 symphonia = { version = "0.5", features = ["mp3", "aac", "alac", "isomp4", "aiff"] }
 rustfft = "6"
 rfd = "0.15"
-arc-swap = "1"
+rtrb = "0.2.3"
 base64 = "0.22"
 cpal = "0.15.3"
 
@@ -44,12 +44,6 @@ strip = "symbols"
 inherits = "release"
 debug = true
 strip = "none"
-
-[target.'cfg(windows)'.wants]
-windows_subsystem = "windows"
-
-[target.x86_64-pc-windows-gnu]
-linker = "x86_64-w64-mingw32-gcc"
 
 # Share the patched Vizia fork between the standalone host and editor.
 [patch."https://github.com/RustAudio/baseview.git"]

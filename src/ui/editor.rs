@@ -599,11 +599,10 @@ pub(crate) fn create(
         // and loaded on demand by the AI Assist and Audio Copy features.
         settings::build_settings_model(cx);
 
-        // The AI tab's tools drive the live parameters directly.
-        let ai_params = params.clone();
-        // The Audio Copy tab gets its own param handle + the shared preview player.
-        let audio_params = params.clone();
-        let audio_preview = preview.clone();
+        let services = Arc::new(crate::jobs::EditorServices::default());
+        crate::ai::chat_ui::ChatState::new(params.clone(), services.clone()).build(cx);
+        crate::audio_copy::ui::AudioCopyState::new(params.clone(), preview.clone(), services)
+            .build(cx);
         let meter = peak.clone();
         let audition_note = audition_note.clone();
 
@@ -750,14 +749,10 @@ pub(crate) fn create(
                         .gap(Pixels(12.0));
                     }
                     "ai" => {
-                        crate::ai::chat_ui::chat_panel(cx, ai_params.clone());
+                        crate::ai::chat_ui::chat_panel(cx);
                     }
                     "audio_copy" => {
-                        crate::audio_copy::audio_copy_panel(
-                            cx,
-                            audio_params.clone(),
-                            audio_preview.clone(),
-                        );
+                        crate::audio_copy::audio_copy_panel(cx);
                     }
                     _ => {}
                 })

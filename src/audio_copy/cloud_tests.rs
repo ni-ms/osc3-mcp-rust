@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 #[test]
 fn wav_encoder_writes_pcm_header_and_clips_samples() {
     let wav = encode_wav_mono(&[-2.0, 0.0, 2.0], 16000, 16000);
@@ -33,10 +34,16 @@ fn wav_resampling_interpolates_and_preserves_duration() {
 }
 #[test]
 fn cloud_tool_argument_parser_handles_gateway_variants() {
-    assert_eq!(parse_arguments(&json!("{\"value\":3}")), json!({"value":3}));
-    assert_eq!(parse_arguments(&json!({"value":3})), json!({"value":3}));
+    assert_eq!(
+        parse_arguments(&json!("{\"value\":3}")).unwrap(),
+        json!({"value":3})
+    );
+    assert_eq!(
+        parse_arguments(&json!({"value":3})).unwrap(),
+        json!({"value":3})
+    );
     for raw in [json!(null), json!("bad"), json!("")] {
-        assert_eq!(parse_arguments(&raw), json!({}));
+        assert!(parse_arguments(&raw).is_err());
     }
 }
 #[test]
@@ -48,6 +55,8 @@ fn missing_key_emits_match_done_without_sending_audio() {
         sample_rate: 16000,
         kind: crate::audio_copy::separate::StemKind::Full,
     };
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(match_cloud(
@@ -55,13 +64,14 @@ fn missing_key_emits_match_done_without_sending_audio() {
             &SineParams::default(),
             &AiConfig::default(),
             &stem,
-            Arc::new(AtomicBool::new(false)),
+            ticket,
+            &reqwest::Client::new(),
         ));
     let mut events = events.0.lock().unwrap();
     assert_eq!(events.len(), 1);
     let mut done = false;
     events[0].map(|event: &AudioCopyEvent, _| {
-        if let AudioCopyEvent::MatchDone(text) = event {
+        if let AudioCopyEvent::MatchDone(_, text) = event {
             done = text.contains("API key");
         }
     });
@@ -69,7 +79,7 @@ fn missing_key_emits_match_done_without_sending_audio() {
 }
 #[test]
 fn cloud_match_uploads_wav_executes_tool_and_finishes() {
-    let tool = json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"match-1","function":{"name":"set_parameter","arguments":{"parameter":"attack","value":0.02}}}]}}]}).to_string();
+    let tool = json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"match-1","function":{"name":"set_parameter","arguments":{"parameter":"attack","value":0.01}}}]}}]}).to_string();
     let final_reply = json!({"choices":[{"message":{"content":"Matched pad"}}]}).to_string();
     let (url, worker) =
         crate::tests::support::mock_chat_server(vec![(200, tool), (200, final_reply)]);
@@ -84,15 +94,19 @@ fn cloud_match_uploads_wav_executes_tool_and_finishes() {
         sample_rate: 16000,
         kind: crate::audio_copy::separate::StemKind::Harmonic,
     };
-    let (mut proxy, events) = crate::ai::tests::proxy();
+    let params = Arc::new(SineParams::default());
+    let (mut proxy, events) = crate::ai::tests::executing_proxy(params.clone());
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(match_cloud(
             &mut proxy,
-            &SineParams::default(),
+            &params,
             &cfg,
             &stem,
-            Arc::new(AtomicBool::new(false)),
+            ticket,
+            &reqwest::Client::new(),
         ));
     let requests = worker.join().unwrap();
     let audio = &requests[0]["messages"][1]["content"][1]["input_audio"];
@@ -110,7 +124,7 @@ fn cloud_match_uploads_wav_executes_tool_and_finishes() {
     let mut writes = 0;
     for event in events.0.lock().unwrap().iter_mut() {
         event.map(|event: &AudioCopyEvent, _| {
-            if let AudioCopyEvent::MatchDone(text) = event {
+            if let AudioCopyEvent::MatchDone(_, text) = event {
                 done.push(text.clone());
             }
         });
@@ -125,4 +139,104 @@ fn cloud_match_uploads_wav_executes_tool_and_finishes() {
     }
     assert_eq!(done, ["Matched pad"]);
     assert_eq!(writes, 1);
+}
+
+#[test]
+fn cloud_matching_preserves_six_round_cap_and_feature_completion() {
+    let turn = json!({"choices":[{"message":{"role":"assistant","tool_calls":[
+        {"id":"repeat","function":{"name":"set_parameter","arguments":{"parameter":"attack","value":0.01}}}
+    ]}}]}).to_string();
+    let (url, server) = crate::tests::support::mock_chat_server(vec![(200, turn); MAX_ROUNDS]);
+    let cfg = AiConfig {
+        provider: crate::ai::llm::AiProvider::Ollama,
+        ollama_url: url,
+        ..AiConfig::default()
+    };
+    let params = Arc::new(SineParams::default());
+    let stem = Stem {
+        label: "cap".into(),
+        samples: Arc::new(vec![0.0; 16]),
+        sample_rate: 16_000,
+        kind: crate::audio_copy::separate::StemKind::Full,
+    };
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
+    let (mut proxy, events) = crate::ai::tests::executing_proxy(params.clone());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(match_cloud(
+            &mut proxy,
+            &params,
+            &cfg,
+            &stem,
+            ticket,
+            &reqwest::Client::new(),
+        ));
+    assert_eq!(server.join().unwrap().len(), 6);
+    let mut completion = Vec::new();
+    for event in events.0.lock().unwrap().iter_mut() {
+        event.map(|event: &AudioCopyEvent, _| {
+            if let AudioCopyEvent::MatchDone(_, text) = event {
+                completion.push(text.clone());
+            }
+        });
+    }
+    assert_eq!(completion, ["Stopped after too many tool calls."]);
+}
+
+#[test]
+fn invalid_audio_and_cancelled_jobs_emit_no_upload_or_parameter_command() {
+    for (sample_rate, samples) in [(0, vec![0.0]), (16_000, vec![f32::NAN]), (1, vec![0.0; 31])] {
+        let (mut proxy, events) = crate::ai::tests::proxy();
+        let mut owner = crate::jobs::JobOwner::default();
+        let ticket = owner.start(None);
+        let stem = Stem {
+            label: "invalid".into(),
+            samples: Arc::new(samples),
+            sample_rate,
+            kind: crate::audio_copy::separate::StemKind::Full,
+        };
+        let cfg = AiConfig {
+            provider: crate::ai::llm::AiProvider::Ollama,
+            ..AiConfig::default()
+        };
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(match_cloud(
+                &mut proxy,
+                &SineParams::default(),
+                &cfg,
+                &stem,
+                ticket,
+                &reqwest::Client::new(),
+            ));
+        let mut captured = events.0.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        let mut rejected = false;
+        captured[0].map(|event:&AudioCopyEvent,_| {
+            rejected = matches!(event,AudioCopyEvent::MatchDone(_,text) if text.contains("Audio input"));
+        });
+        assert!(rejected);
+    }
+    let (mut proxy, events) = crate::ai::tests::proxy();
+    let mut owner = crate::jobs::JobOwner::default();
+    let ticket = owner.start(None);
+    owner.cancel();
+    let stem = Stem {
+        label: "cancelled".into(),
+        samples: Arc::new(vec![0.0]),
+        sample_rate: 16_000,
+        kind: crate::audio_copy::separate::StemKind::Full,
+    };
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(match_cloud(
+            &mut proxy,
+            &SineParams::default(),
+            &AiConfig::default(),
+            &stem,
+            ticket,
+            &reqwest::Client::new(),
+        ));
+    assert!(events.0.lock().unwrap().is_empty());
 }

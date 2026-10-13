@@ -1,10 +1,9 @@
 //! Maps AI tool names/values to the real `nih_plug` parameters.
 //!
 //! Writes are expressed as [`RawParamEvent`]s and emitted by the caller (the
-//! chat's background task, via a Vizia `ContextProxy`). This is the same path
-//! the GUI knobs use — the host sees every change as a proper automation
-//! gesture, and the audio thread picks it up by reading atomics. No mirror, no
-//! locks on the audio thread.
+//! identified UI command boundary). This is the same gesture path the GUI
+//! knobs use. The host may defer or overwrite application; tool completion
+//! separately observes the unmodulated atomic values. No mirror or audio locks.
 
 use crate::{FilterMode, SineParams, Waveform};
 use nih_plug::prelude::Param;
@@ -24,21 +23,32 @@ pub fn emit_set<P: Param>(param: &P, plain: P::Plain, emit: &mut impl FnMut(RawP
 
 /// Read a JSON value as `f32`, accepting both numbers and numeric strings.
 fn as_f32(v: &Value) -> Result<f32, String> {
-    if let Some(n) = v.as_f64() {
-        return Ok(n as f32);
+    let number = if let Some(n) = v.as_f64() {
+        n as f32
+    } else {
+        v.as_str()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .ok_or_else(|| "expected a number".to_string())?
+    };
+    if !number.is_finite() {
+        return Err("number must be finite and fit in f32".to_string());
     }
-    v.as_str()
-        .and_then(|s| s.trim().parse::<f32>().ok())
-        .ok_or_else(|| "expected a number".to_string())
+    Ok(number)
 }
 
 /// Read a JSON value as `i32`, accepting numbers and numeric strings.
 fn as_i32(v: &Value) -> Result<i32, String> {
     if let Some(n) = v.as_i64() {
-        return Ok(n as i32);
+        return i32::try_from(n).map_err(|_| "integer must fit in i32".to_string());
     }
     if let Some(n) = v.as_f64() {
-        return Ok(n.round() as i32);
+        // Keep historical numeric rounding (nearest, ties away from zero),
+        // but reject overflow instead of silently saturating or wrapping.
+        let rounded = n.round();
+        if !rounded.is_finite() || rounded < i32::MIN as f64 || rounded > i32::MAX as f64 {
+            return Err("integer must be finite and fit in i32".to_string());
+        }
+        return Ok(rounded as i32);
     }
     v.as_str()
         .and_then(|s| s.trim().parse::<i32>().ok())
@@ -73,7 +83,12 @@ pub fn mode_to_id(m: FilterMode) -> &'static str {
 }
 
 pub fn id_to_mode(s: &str) -> FilterMode {
-    match s.trim().to_lowercase().replace([' ', '_', '-'], "").as_str() {
+    match s
+        .trim()
+        .to_lowercase()
+        .replace([' ', '_', '-'], "")
+        .as_str()
+    {
         "highpass" | "hp" => FilterMode::HighPass,
         "bandpass" | "bp" => FilterMode::BandPass,
         "notch" => FilterMode::Notch,
@@ -82,15 +97,27 @@ pub fn id_to_mode(s: &str) -> FilterMode {
 }
 
 fn parse_wave(v: &Value) -> Result<Waveform, String> {
-    v.as_str()
-        .map(id_to_wave)
-        .ok_or_else(|| "expected a waveform name (sine/square/triangle/sawtooth)".to_string())
+    match v.as_str().map(|s| s.trim().to_lowercase()).as_deref() {
+        Some("sine" | "sin") => Ok(Waveform::Sine),
+        Some("square" | "sqr") => Ok(Waveform::Square),
+        Some("triangle" | "tri") => Ok(Waveform::Triangle),
+        Some("sawtooth" | "saw") => Ok(Waveform::Sawtooth),
+        _ => Err("expected a waveform name (sine/square/triangle/sawtooth)".to_string()),
+    }
 }
 
 fn parse_mode(v: &Value) -> Result<FilterMode, String> {
-    v.as_str()
-        .map(id_to_mode)
-        .ok_or_else(|| "expected a filter mode (lowpass/highpass/bandpass/notch)".to_string())
+    match v
+        .as_str()
+        .map(|s| s.trim().to_lowercase().replace([' ', '_', '-'], ""))
+        .as_deref()
+    {
+        Some("lowpass" | "lp") => Ok(FilterMode::LowPass),
+        Some("highpass" | "hp") => Ok(FilterMode::HighPass),
+        Some("bandpass" | "bp") => Ok(FilterMode::BandPass),
+        Some("notch") => Ok(FilterMode::Notch),
+        _ => Err("expected a filter mode (lowpass/highpass/bandpass/notch)".to_string()),
+    }
 }
 
 /// Resolve a `set_parameter` tool call to a parameter write and emit it.
@@ -167,6 +194,56 @@ pub fn apply_write(
 /// Snapshot the live parameter values into the JSON shape the AI sees from the
 /// `get_state` tool (the same shape as a preset file's parameter block).
 pub fn read_state(p: &SineParams) -> Value {
-    serde_json::to_value(crate::ai::preset::PresetData::capture(p))
-        .unwrap_or_else(|_| Value::Null)
+    serde_json::to_value(crate::ai::preset::PresetData::capture(p)).unwrap_or_else(|_| Value::Null)
+}
+
+/// Validated control-side write. It contains no borrowed host pointer and can
+/// safely cross a worker/UI boundary. Host pointers are resolved only while
+/// the supplied live parameter owner is borrowed.
+#[derive(Clone, Debug)]
+pub struct ParameterWrite {
+    pub name: String,
+    pub value: Value,
+    normalized: f32,
+}
+
+impl ParameterWrite {
+    pub fn new(p: &SineParams, name: &str, value: &Value) -> Result<Self, String> {
+        let mut normalized = None;
+        apply_write(p, name, value, &mut |event| {
+            if let RawParamEvent::SetParameterNormalized(_, value) = event {
+                normalized = Some(value);
+            }
+        })?;
+        Ok(Self {
+            name: name.to_string(),
+            value: value.clone(),
+            normalized: normalized.ok_or("parameter did not resolve")?,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn matches_value(&self, p: &SineParams, value: &Value) -> bool {
+        Self::new(p, &self.name, value)
+            .is_ok_and(|observed| (observed.normalized - self.normalized).abs() <= 1.0e-6)
+    }
+
+    pub fn emit(&self, p: &SineParams, emit: &mut impl FnMut(RawParamEvent)) -> Result<(), String> {
+        apply_write(p, &self.name, &self.value, emit)
+    }
+
+    /// Read the unmodulated atomic value, not the smoother or host modulation.
+    /// Equality establishes only an observation of the requested value.
+    pub fn is_applied(&self, p: &SineParams) -> bool {
+        let mut applied = false;
+        let _ = apply_write(p, &self.name, &self.value, &mut |event| {
+            if let RawParamEvent::SetParameterNormalized(ptr, _) = event {
+                // The pointer was just resolved from p, which remains borrowed
+                // for this entire read. No pointer is retained in this DTO.
+                let current = unsafe { ptr.unmodulated_normalized_value() };
+                applied = (current - self.normalized).abs() <= 1.0e-6;
+            }
+        });
+        applied
+    }
 }

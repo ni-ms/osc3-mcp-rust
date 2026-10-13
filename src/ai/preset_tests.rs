@@ -71,3 +71,62 @@ fn preset_names_cannot_escape_storage_directory() {
     assert_eq!(sanitize("   "), "untitled");
     assert_eq!(sanitize(" Warm Pad-2_ "), "Warm Pad-2_");
 }
+
+#[test]
+fn invalid_complete_presets_are_rejected_before_disk_write_or_application() {
+    let dir = TempDir::new();
+    let mut data = PresetData::capture(&SineParams::default());
+    data.name = "invalid".into();
+    data.filter_release = f32::INFINITY;
+    assert!(save_snapshot_in(&dir.0, &data).is_err());
+    assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none());
+    data.filter_release = 1.0;
+    data.waveform2 = "unknown".into();
+    std::fs::write(
+        dir.0.join("invalid.json"),
+        serde_json::to_string(&data).unwrap(),
+    )
+    .unwrap();
+    assert!(load_in(&dir.0, "invalid").unwrap_err().contains("waveform"));
+    let mut value = serde_json::to_value(data).unwrap();
+    value.as_object_mut().unwrap().remove("gain3");
+    std::fs::write(
+        dir.0.join("missing.json"),
+        serde_json::to_string(&value).unwrap(),
+    )
+    .unwrap();
+    assert!(load_in(&dir.0, "missing").unwrap_err().contains("gain3"));
+}
+
+#[test]
+fn preset_reader_limits_growing_input_and_accepts_exact_boundary() {
+    let historical = include_bytes!("../../tests/fixtures/preset-v1-bass.json");
+    // A stream with no declared size models growth after an initial file-size
+    // observation. Only the sentinel byte beyond the cap may be consumed.
+    struct CountReads<R> {
+        inner: R,
+        bytes: usize,
+    }
+    impl<R: Read> Read for CountReads<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.inner.read(buffer)?;
+            self.bytes += count;
+            Ok(count)
+        }
+    }
+    let mut stream = CountReads {
+        inner: std::io::Cursor::new(historical).chain(std::io::repeat(b' ')),
+        bytes: 0,
+    };
+    assert!(
+        read_preset_text(&mut stream, Path::new("growing.json"))
+            .unwrap_err()
+            .contains("exceeds the 1 MiB input limit")
+    );
+    assert_eq!(stream.bytes, MAX_PRESET_BYTES + 1);
+    let mut exact = historical.to_vec();
+    exact.resize(MAX_PRESET_BYTES, b' ');
+    let text = read_preset_text(exact.as_slice(), Path::new("exact.json")).unwrap();
+    let data: PresetData = serde_json::from_str(&text).unwrap();
+    data.writes(&SineParams::default()).unwrap();
+}

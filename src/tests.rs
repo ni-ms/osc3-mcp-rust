@@ -44,8 +44,10 @@ fn full_pool_steals_oldest_note() {
 fn process_and_preview_do_not_allocate_on_audio_thread() {
     let mut synth = support::synth(48000.0);
     synth.audition_note.set(72);
-    synth.preview.set_buffer(Arc::new(vec![0.1; 4096]), 16000);
-    synth.preview.play();
+    synth
+        .preview
+        .audition(Arc::new(vec![0.1; 4096]), 16000)
+        .unwrap();
     let mut host = support::Host {
         events: (40..60).map(|n| support::on(n, 0)).collect(),
     };
@@ -63,6 +65,53 @@ fn process_and_preview_do_not_allocate_on_audio_thread() {
         });
     });
     assert!(channels[0].iter().any(|s| s.abs() > 0.01));
+}
+
+#[test]
+fn fresh_thread_process_and_preview_replacement_do_not_allocate_or_deallocate() {
+    let mut synth = support::synth(48000.0);
+    let preview = synth.preview.clone();
+    let first = Arc::new(vec![0.25; 65]);
+    let retired = Arc::downgrade(&first);
+    preview.audition(first, 48000).unwrap();
+
+    fn callback(mut synth: SineSynth) -> (SineSynth, Vec<Vec<f32>>) {
+        std::thread::spawn(move || {
+            let mut channels = vec![vec![0.0; 64]; 2];
+            let mut host = support::Host::default();
+            support::with_buffer(&mut channels, |buffer| {
+                assert_no_alloc::assert_no_alloc(|| {
+                    synth.process(
+                        buffer,
+                        &mut AuxiliaryBuffers {
+                            inputs: &mut [],
+                            outputs: &mut [],
+                        },
+                        &mut host,
+                    );
+                });
+            });
+            (synth, channels)
+        })
+        .join()
+        .unwrap()
+    }
+
+    let (returned, first_audio) = callback(synth);
+    synth = returned;
+    assert_eq!(first_audio[0], vec![0.225; 64]);
+    // Replace one sample before old EOF; transfer sole ownership in the command.
+    preview.audition(Arc::new(vec![0.5; 128]), 24000).unwrap();
+    let (returned, replacement_audio) = callback(synth);
+    synth = returned;
+    assert_eq!(replacement_audio[0], vec![0.45; 64]);
+    assert!(retired.upgrade().is_some());
+    preview.reclaim_retired();
+    assert!(retired.upgrade().is_none());
+    preview.stop().unwrap();
+    preview.play().unwrap();
+    let (_, replay) = callback(synth);
+    assert_eq!(replay[0], vec![0.45; 64]);
 }
 
 #[test]

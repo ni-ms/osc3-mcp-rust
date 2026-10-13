@@ -8,6 +8,7 @@
 
 use rustfft::{FftPlanner, num_complex::Complex};
 
+#[cfg(test)]
 use crate::SineParams;
 use crate::ai::preset::PresetData;
 
@@ -27,12 +28,30 @@ struct Analysis {
 
 /// Build a synth patch that approximates `stem`. `base` provides a valid
 /// starting snapshot (every field already in range) that we selectively override.
+#[cfg(test)]
 pub fn match_local(stem: &Stem, base: &SineParams) -> PresetData {
-    let a = analyze(&stem.samples, stem.sample_rate, stem.kind);
+    match_local_snapshot(stem, PresetData::capture(base), &|| false)
+        .expect("uncancelled local analysis")
+}
+
+/// The worker inherits untouched fields from the patch captured at click time.
+pub fn match_local_snapshot(
+    stem: &Stem,
+    mut p: PresetData,
+    stopped: &impl Fn() -> bool,
+) -> Result<PresetData, String> {
+    if stem.sample_rate > 384_000 || stem.samples.len() > 30 * 384_000 {
+        return Err("Stem exceeds the processing budget.".into());
+    }
+    if stopped() {
+        return Err("Local matching stopped.".into());
+    }
+    let a = analyze(&stem.samples, stem.sample_rate, stem.kind, stopped)?;
+    if stopped() {
+        return Err("Local matching stopped or exceeded its time budget.".into());
+    }
     let wave = pick_waveform(a.harmonicity, stem.kind);
     let bass_register = a.centroid < 400.0 || stem.label.eq_ignore_ascii_case("bass");
-
-    let mut p = PresetData::capture(base);
 
     // Three oscillators on the same waveform: osc1 lead, osc2 slightly detuned
     // for width, osc3 quiet sub/body. Pitch left at the 440 ratio (the MIDI note
@@ -74,7 +93,7 @@ pub fn match_local(stem: &Stem, base: &SineParams) -> PresetData {
     p.release = a.release;
 
     p.name = format!("AudioCopy — {}", stem.label);
-    p
+    Ok(p)
 }
 
 fn pick_waveform(harmonicity: f32, kind: StemKind) -> &'static str {
@@ -91,9 +110,17 @@ fn pick_waveform(harmonicity: f32, kind: StemKind) -> &'static str {
     }
 }
 
-fn analyze(samples: &[f32], sample_rate: u32, kind: StemKind) -> Analysis {
+fn analyze(
+    samples: &[f32],
+    sample_rate: u32,
+    kind: StemKind,
+    stopped: &impl Fn() -> bool,
+) -> Result<Analysis, String> {
     let sr = sample_rate.max(1) as f32;
     let (centroid, harmonicity) = spectral(samples, sr);
+    if stopped() {
+        return Err("Local matching stopped or exceeded its time budget.".into());
+    }
     let (attack, decay, mut sustain, release) = envelope(samples, sr);
 
     // Percussive elements don't sustain.
@@ -101,14 +128,14 @@ fn analyze(samples: &[f32], sample_rate: u32, kind: StemKind) -> Analysis {
         sustain = sustain.min(0.1);
     }
 
-    Analysis {
+    Ok(Analysis {
         centroid,
         harmonicity,
         attack,
         decay,
         sustain,
         release,
-    }
+    })
 }
 
 /// Spectral centroid (Hz) and harmonicity (1 − flatness) from a windowed FFT
@@ -206,9 +233,7 @@ fn envelope(samples: &[f32], sr: f32) -> (f32, f32, f32, f32) {
     }
 
     // Onset: first crossing of 15% of the peak before the peak.
-    let onset_idx = (0..=peak_idx)
-        .find(|&j| env[j] > 0.15 * peak)
-        .unwrap_or(0);
+    let onset_idx = (0..=peak_idx).find(|&j| env[j] > 0.15 * peak).unwrap_or(0);
     let attack = ((peak_idx - onset_idx) as f32 * tstep).clamp(0.001, 5.0);
 
     // Tail: last index above 10% of the peak.
@@ -230,8 +255,36 @@ fn envelope(samples: &[f32], sr: f32) -> (f32, f32, f32, f32) {
     let decay = ((decay_idx.saturating_sub(peak_idx)) as f32 * tstep).clamp(0.005, 3.0);
 
     // Release: from the tail to the end of the signal.
-    let release =
-        (((env.len().saturating_sub(tail_idx)) as f32 * tstep) + 0.05).clamp(0.01, 5.0);
+    let release = (((env.len().saturating_sub(tail_idx)) as f32 * tstep) + 0.05).clamp(0.01, 5.0);
 
     (attack, decay, sustain, release)
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::Arc;
+    #[test]
+    fn local_worker_inherits_click_time_snapshot_and_checks_between_stages() {
+        let stem = Stem {
+            label: "tone".into(),
+            samples: Arc::new(vec![0.1; 8192]),
+            sample_rate: 16000,
+            kind: StemKind::Harmonic,
+        };
+        let mut base = PresetData::capture(&SineParams::default());
+        base.phase2 = 0.37;
+        base.filter_attack = 0.23;
+        let matched = match_local_snapshot(&stem, base.clone(), &|| false).unwrap();
+        assert_eq!(matched.phase2, 0.37);
+        assert_eq!(matched.filter_attack, 0.23);
+        let checks = Cell::new(0);
+        let stopped = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 2
+        };
+        assert!(match_local_snapshot(&stem, base, &stopped).is_err());
+        assert_eq!(checks.get(), 2);
+    }
 }

@@ -1,108 +1,549 @@
-//! Real-time-safe preview player for auditioning uploaded clips and isolated
-//! stems through the synth's output.
+//! Bounded preview commands and callback-owned mono playback.
 //!
-//! The audio thread only ever *reads* the currently-published buffer; the UI
-//! thread publishes a new stem with a lock-free [`ArcSwapOption`] store. Reading
-//! is wait-free and allocation-free, so [`PreviewPlayer::mix_into`] is safe to
-//! call from `SineSynth::process` under `assert_process_allocs`.
+//! Control requests contain one coherent clip/rate/transport command. The audio
+//! callback owns playback position and returns replaced clips to a retirement
+//! queue. Control submissions reclaim that queue outside the callback. If it is
+//! full, replacement and later commands are deferred while ownership is kept in
+//! the audio state. Idle retention is bounded by both queues plus the current
+//! clip and one pending command.
+//!
+//! As with the synth's voices, the host must stop processing before destroying
+//! the plugin. Teardown then destroys retained clips on the lifecycle thread;
+//! neither queue nor loaded-clip destruction takes place inside `mix_into`.
 
-use arc_swap::ArcSwapOption;
 use nih_plug::buffer::Buffer;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-/// Fixed audition gain. Preview is summed on top of the (already soft-clipped)
-/// synth output, so keep some headroom.
+/// Fixed audition gain, preserving the original playback behavior.
 const PREVIEW_GAIN: f32 = 0.9;
+const QUEUE_CAPACITY: usize = 32;
 
-/// Shared, lock-free preview player. One instance is owned by [`crate::SineSynth`]
-/// (read on the audio thread) and cloned into the Audio Copy panel (written from
-/// the UI thread).
-pub struct PreviewPlayer {
-    /// The mono buffer currently loaded for playback, published by the UI thread.
-    buffer: ArcSwapOption<Vec<f32>>,
-    /// Sample rate of `buffer`, used to resample to the host rate on playback.
-    sample_rate: AtomicU32,
-    /// Output-frame cursor since playback started.
-    position: AtomicUsize,
-    /// Whether playback is active.
-    playing: AtomicBool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewGeneration(u64);
+
+/// The rejected request is destroyed by the submitting control thread. No
+/// queued command is overwritten when the queue is full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewQueueFull;
+
+impl fmt::Display for PreviewQueueFull {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Preview command queue is full. Try again.")
+    }
 }
 
-impl Default for PreviewPlayer {
-    fn default() -> Self {
-        Self::new()
-    }
+struct PreviewClip {
+    samples: Arc<Vec<f32>>,
+    sample_rate: u32,
+}
+
+enum PreviewAction {
+    Start(PreviewClip),
+    #[cfg(test)]
+    Play,
+    Stop,
+}
+
+struct PreviewCommand {
+    generation: PreviewGeneration,
+    action: PreviewAction,
+}
+
+struct PreviewControl {
+    commands: Producer<PreviewCommand>,
+    retired: Consumer<PreviewClip>,
+    generation: u64,
+}
+
+/// UI-facing command producer. The mutex only serializes control submissions;
+/// the audio callback never acquires it.
+pub struct PreviewPlayer {
+    control: Mutex<PreviewControl>,
+    shutdown_generation: Arc<AtomicU64>,
+}
+
+/// Owned by the plugin and used exclusively through a mutable callback borrow.
+/// There is exactly one audio consumer for each controller.
+pub struct PreviewPlayback {
+    commands: Consumer<PreviewCommand>,
+    retired: Producer<PreviewClip>,
+    shutdown_generation: Arc<AtomicU64>,
+    clip: Option<PreviewClip>,
+    pending: Option<PreviewCommand>,
+    generation: PreviewGeneration,
+    position: usize,
+    playing: bool,
 }
 
 impl PreviewPlayer {
-    pub fn new() -> Self {
-        Self {
-            buffer: ArcSwapOption::const_empty(),
-            sample_rate: AtomicU32::new(44_100),
-            position: AtomicUsize::new(0),
-            playing: AtomicBool::new(false),
+    /// Allocate both bounded queues before processing begins.
+    pub fn channel() -> (Arc<Self>, PreviewPlayback) {
+        let (commands_tx, commands_rx) = RingBuffer::new(QUEUE_CAPACITY);
+        let (retired_tx, retired_rx) = RingBuffer::new(QUEUE_CAPACITY);
+        let shutdown_generation = Arc::new(AtomicU64::new(0));
+        (
+            Arc::new(Self {
+                control: Mutex::new(PreviewControl {
+                    commands: commands_tx,
+                    retired: retired_rx,
+                    generation: 0,
+                }),
+                shutdown_generation: shutdown_generation.clone(),
+            }),
+            PreviewPlayback {
+                commands: commands_rx,
+                retired: retired_tx,
+                shutdown_generation,
+                clip: None,
+                pending: None,
+                generation: PreviewGeneration(0),
+                position: 0,
+                playing: false,
+            },
+        )
+    }
+
+    /// Queue one atomic load-and-play request with immutable mono samples.
+    pub fn audition(
+        &self,
+        samples: Arc<Vec<f32>>,
+        sample_rate: u32,
+    ) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.submit(PreviewAction::Start(PreviewClip {
+            samples,
+            sample_rate: sample_rate.max(1),
+        }))
+    }
+
+    /// Replay the current clip from the beginning at the next block boundary.
+    /// Production UI replay uses `audition` with the selected stem's coherent
+    /// sample/rate payload; this transport command exercises retained playback.
+    #[cfg(test)]
+    pub fn play(&self) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.submit(PreviewAction::Play)
+    }
+
+    /// Stop at the next block boundary. Commands behind a replacement waiting
+    /// for retirement space are deferred in order, including this stop request.
+    pub fn stop(&self) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.submit(PreviewAction::Stop)
+    }
+
+    /// Editor shutdown supersedes queued auditions even when either queue is
+    /// full. Already-consumed old commands become stale at the next boundary.
+    /// Their samples remain owned until retirement space is available.
+    pub fn stop_and_clear(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        control.generation = control.generation.wrapping_add(1);
+        self.shutdown_generation
+            .store(control.generation, Ordering::Release);
+        // Only the callback may consume the command endpoint. It retires
+        // superseded queued payloads while this cutoff guarantees silence,
+        // even if a payload must remain pending due to retirement saturation.
+        Self::reclaim_control(&mut control);
+    }
+
+    fn submit(&self, action: PreviewAction) -> Result<PreviewGeneration, PreviewQueueFull> {
+        let mut control = self
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::reclaim_control(&mut control);
+        control.generation = control.generation.wrapping_add(1);
+        let generation = PreviewGeneration(control.generation);
+        control
+            .commands
+            .push(PreviewCommand { generation, action })
+            .map(|()| generation)
+            .map_err(|_rejected| PreviewQueueFull)
+    }
+
+    /// Explicit control-side drain for reclamation regressions. Production
+    /// submissions/shutdown invoke the same bounded drain while holding their
+    /// existing control borrow. No callback uses this mutex or drops a buffer.
+    #[cfg(test)]
+    pub fn reclaim_retired(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::reclaim_control(&mut control);
+    }
+
+    fn reclaim_control(control: &mut PreviewControl) {
+        // Keep reclamation work bounded even if processing runs concurrently.
+        for _ in 0..QUEUE_CAPACITY {
+            let Ok(retired) = control.retired.pop() else {
+                break;
+            };
+            drop(retired);
+        }
+    }
+}
+
+impl PreviewPlayback {
+    fn consume_commands(&mut self) {
+        let shutdown = self.shutdown_generation.load(Ordering::Acquire);
+        if self.generation.0 <= shutdown {
+            self.playing = false;
+        }
+        // Bound control work per callback even if the producer keeps submitting.
+        for _ in 0..QUEUE_CAPACITY {
+            let Some(command) = self.pending.take().or_else(|| self.commands.pop().ok()) else {
+                break;
+            };
+            if command.generation.0 <= shutdown {
+                if let PreviewAction::Start(clip) = command.action
+                    && let Err(PushError::Full(clip)) = self.retired.push(clip)
+                {
+                    self.pending = Some(PreviewCommand {
+                        generation: command.generation,
+                        action: PreviewAction::Start(clip),
+                    });
+                    break;
+                }
+                continue;
+            }
+            if matches!(command.action, PreviewAction::Start(_))
+                && let Some(old) = self.clip.take()
+                && let Err(PushError::Full(old)) = self.retired.push(old)
+            {
+                self.clip = Some(old);
+                self.pending = Some(command);
+                break;
+            }
+
+            self.generation = command.generation;
+            match command.action {
+                PreviewAction::Start(clip) => {
+                    // `self.clip` was moved into retirement above.
+                    self.clip = Some(clip);
+                    self.position = 0;
+                    self.playing = true;
+                }
+                #[cfg(test)]
+                PreviewAction::Play => {
+                    self.position = 0;
+                    self.playing = true;
+                }
+                PreviewAction::Stop => self.playing = false,
+            }
         }
     }
 
-    /// Publish a stem/clip for playback (UI thread). Allocating the `Arc` is fine
-    /// here; the audio thread only swaps in the pointer.
-    pub fn set_buffer(&self, samples: Arc<Vec<f32>>, sample_rate: u32) {
-        self.buffer.store(Some(samples));
-        self.sample_rate.store(sample_rate.max(1), Ordering::Relaxed);
-        self.position.store(0, Ordering::Relaxed);
+    /// Consume commands at the block boundary, then mix mono into all outputs.
+    /// Gain and nearest-sample resampling preserve the original implementation.
+    pub fn mix_into(&mut self, buffer: &mut Buffer, host_sr: f32) {
+        self.consume_commands();
+        self.mix_loaded(buffer, host_sr);
     }
 
-    /// Start playback from the beginning (UI thread).
-    pub fn play(&self) {
-        self.position.store(0, Ordering::Relaxed);
-        self.playing.store(true, Ordering::Relaxed);
-    }
-
-    /// Stop playback (UI thread).
-    pub fn stop(&self) {
-        self.playing.store(false, Ordering::Relaxed);
-    }
-
-    /// Mix the preview into `buffer` (audio thread). Wait-free and
-    /// allocation-free: a guarded load of the `Arc`, bounds-checked reads, and
-    /// relaxed atomic cursor updates. Nearest-sample resampling is sufficient for
-    /// an audition.
-    pub fn mix_into(&self, buffer: &mut Buffer, host_sr: f32) {
-        if !self.playing.load(Ordering::Relaxed) {
+    fn mix_loaded(&mut self, buffer: &mut Buffer, host_sr: f32) {
+        if !self.playing {
             return;
         }
-
-        let guard = self.buffer.load();
-        let Some(samples) = &*guard else {
-            self.playing.store(false, Ordering::Relaxed);
+        let Some(clip) = &self.clip else {
+            self.playing = false;
             return;
         };
-        let len = samples.len();
-        if len == 0 {
-            self.playing.store(false, Ordering::Relaxed);
+        if clip.samples.is_empty() {
+            self.playing = false;
             return;
         }
 
-        let stem_sr = self.sample_rate.load(Ordering::Relaxed) as f32;
-        let step = stem_sr / host_sr.max(1.0);
-        let mut frame = self.position.load(Ordering::Relaxed);
-
+        let step = clip.sample_rate as f32 / host_sr.max(1.0);
         for channel_samples in buffer.iter_samples() {
-            let src = (frame as f32 * step) as usize;
-            if src >= len {
-                // Reached the end — stop and rewind for the next press.
-                self.playing.store(false, Ordering::Relaxed);
-                self.position.store(0, Ordering::Relaxed);
+            let src = (self.position as f32 * step) as usize;
+            if src >= clip.samples.len() {
+                self.playing = false;
+                self.position = 0;
                 return;
             }
-            let s = samples[src] * PREVIEW_GAIN;
+            let sample = clip.samples[src] * PREVIEW_GAIN;
             for out in channel_samples {
-                *out += s;
+                *out += sample;
             }
-            frame += 1;
+            self.position += 1;
         }
+    }
+}
 
-        self.position.store(frame, Ordering::Relaxed);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::support::with_buffer;
+
+    fn render(playback: &mut PreviewPlayback, len: usize, sample_rate: f32) -> Vec<f32> {
+        let mut channels = vec![vec![0.0; len]; 2];
+        with_buffer(&mut channels, |buffer| {
+            assert_no_alloc::assert_no_alloc(|| playback.mix_into(buffer, sample_rate));
+        });
+        assert_eq!(channels[0], channels[1]);
+        channels.remove(0)
+    }
+
+    #[test]
+    fn fresh_callback_thread_does_not_allocate_or_deallocate() {
+        let (player, playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 128]), 16_000).unwrap();
+        // Neither this thread nor its first callback has loaded a preview before.
+        let (playback, audio) = std::thread::spawn(move || {
+            let mut playback = playback;
+            let audio = render(&mut playback, 64, 48_000.0);
+            (playback, audio)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(audio, vec![0.25 * PREVIEW_GAIN; 64]);
+        // Lifecycle teardown is outside the guarded callback.
+        drop(playback);
+    }
+
+    #[test]
+    fn callback_does_not_wait_for_a_paused_control_producer() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 128]), 16_000).unwrap();
+        let paused = player.control.lock().unwrap();
+        let (done, completed) = std::sync::mpsc::sync_channel(1);
+        let callback = std::thread::spawn(move || {
+            let audio = render(&mut playback, 64, 16_000.0);
+            done.send(()).unwrap();
+            (playback, audio)
+        });
+        let result = completed.recv_timeout(std::time::Duration::from_secs(2));
+        // Unlock before joining so a failed regression cannot leave a hung
+        // worker behind. Successful completion precedes releasing the producer.
+        drop(paused);
+        let (_, audio) = callback.join().unwrap();
+        assert!(result.is_ok(), "callback waited for the control producer");
+        assert_eq!(audio, vec![0.25 * PREVIEW_GAIN; 64]);
+    }
+
+    #[test]
+    fn replacement_near_eof_resets_audio_owned_position_and_rate_together() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        let original = Arc::new(vec![0.25; 3]);
+        let retired = Arc::downgrade(&original);
+        player.audition(original, 16_000).unwrap();
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.225]);
+
+        player
+            .audition(Arc::new(vec![0.5, -0.5, 0.25]), 8_000)
+            .unwrap();
+        assert_eq!(
+            render(&mut playback, 4, 16_000.0),
+            [0.45, 0.45, -0.45, -0.45]
+        );
+        assert!(
+            retired.upgrade().is_some(),
+            "callback retains retired ownership"
+        );
+        player.reclaim_retired();
+        assert!(
+            retired.upgrade().is_none(),
+            "control thread destroys retired clip"
+        );
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.225]);
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        player.play().unwrap();
+        assert_eq!(render(&mut playback, 1, 16_000.0), [0.45]);
+    }
+
+    #[test]
+    fn rapid_play_stop_play_is_consumed_in_order() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player
+            .audition(Arc::new(vec![0.25, 0.5, 0.75]), 16_000)
+            .unwrap();
+        render(&mut playback, 1, 16_000.0);
+        player.play().unwrap();
+        player.stop().unwrap();
+        let newest = player.play().unwrap();
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.45]);
+        assert_eq!(playback.generation, newest);
+        player.stop().unwrap();
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn old_block_eof_cannot_stop_a_replacement_enqueued_during_that_block() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 1]), 16_000).unwrap();
+        // Model the exact boundary: the callback has already consumed commands,
+        // then control publishes its next audition before old playback hits EOF.
+        playback.consume_commands();
+        let newest = player.audition(Arc::new(vec![0.5; 128]), 8_000).unwrap();
+        let mut old_block = vec![vec![0.0; 2]; 2];
+        with_buffer(&mut old_block, |buffer| {
+            assert_no_alloc::assert_no_alloc(|| playback.mix_loaded(buffer, 16_000.0));
+        });
+        assert_eq!(old_block[0], [0.225, 0.0]);
+        assert!(!playback.playing);
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.45, 0.45]);
+        assert_eq!(playback.generation, newest);
+    }
+
+    #[test]
+    fn host_rate_changes_keep_original_nearest_sample_behavior() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player
+            .audition(Arc::new(vec![0.25, 0.5, 0.75, 1.0]), 8_000)
+            .unwrap();
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.225]);
+        // The inherited algorithm keeps its output-frame cursor across host
+        // rate changes and uses the current block's source/host rate ratio.
+        assert_eq!(
+            render(&mut playback, 2, 8_000.0),
+            [0.75 * PREVIEW_GAIN, PREVIEW_GAIN]
+        );
+    }
+
+    #[test]
+    fn full_command_queue_rejects_and_destroys_unaccepted_clip_on_control_thread() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        for _ in 0..QUEUE_CAPACITY {
+            player.play().unwrap();
+        }
+        let rejected = Arc::new(vec![0.25; 128]);
+        let witness = Arc::downgrade(&rejected);
+        assert_eq!(player.audition(rejected, 16_000), Err(PreviewQueueFull));
+        assert!(witness.upgrade().is_none());
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        player.audition(Arc::new(vec![0.5; 128]), 16_000).unwrap();
+        assert_eq!(render(&mut playback, 1, 16_000.0), [0.45]);
+    }
+
+    #[test]
+    fn full_retirement_queue_defers_replacement_and_stop_without_callback_destruction() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 128]), 16_000).unwrap();
+        render(&mut playback, 1, 16_000.0);
+        let current = Arc::downgrade(&playback.clip.as_ref().unwrap().samples);
+
+        // Deterministically model the producer having filled command slots
+        // before the callback filled retirement slots. Bypass submit's normal
+        // reclamation to force the concurrent saturation state without sleeps.
+        let mut retired = Vec::new();
+        for _ in 0..QUEUE_CAPACITY {
+            let samples = Arc::new(vec![0.75; 128]);
+            retired.push(Arc::downgrade(&samples));
+            assert!(
+                playback
+                    .retired
+                    .push(PreviewClip {
+                        samples,
+                        sample_rate: 16_000
+                    })
+                    .is_ok()
+            );
+        }
+        let replacement = Arc::new(vec![0.5; 128]);
+        let replacement_witness = Arc::downgrade(&replacement);
+        assert!(
+            player
+                .control
+                .lock()
+                .unwrap()
+                .commands
+                .push(PreviewCommand {
+                    generation: PreviewGeneration(2),
+                    action: PreviewAction::Start(PreviewClip {
+                        samples: replacement,
+                        sample_rate: 8_000
+                    }),
+                })
+                .is_ok()
+        );
+        assert!(
+            player
+                .control
+                .lock()
+                .unwrap()
+                .commands
+                .push(PreviewCommand {
+                    generation: PreviewGeneration(3),
+                    action: PreviewAction::Stop,
+                })
+                .is_ok()
+        );
+
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.225]);
+        assert!(current.upgrade().is_some());
+        assert!(replacement_witness.upgrade().is_some());
+        assert!(retired.iter().all(|clip| clip.upgrade().is_some()));
+        assert!(playback.pending.is_some());
+
+        player.reclaim_retired();
+        assert!(retired.iter().all(|clip| clip.upgrade().is_none()));
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        assert_eq!(playback.generation, PreviewGeneration(3));
+        player.play().unwrap();
+        assert!(current.upgrade().is_none());
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.45, 0.45]);
+    }
+
+    #[test]
+    fn shutdown_invalidates_a_full_command_queue_and_reclaims_outside_callback() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 128]), 16_000).unwrap();
+        render(&mut playback, 1, 16_000.0);
+        let mut queued = Vec::new();
+        for _ in 0..QUEUE_CAPACITY {
+            let samples = Arc::new(vec![0.5; 128]);
+            queued.push(Arc::downgrade(&samples));
+            player.audition(samples, 16_000).unwrap();
+        }
+        assert_eq!(player.stop(), Err(PreviewQueueFull));
+        player.stop_and_clear();
+        assert!(queued.iter().all(|clip| clip.upgrade().is_some()));
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        assert!(queued.iter().all(|clip| clip.upgrade().is_some()));
+        player.reclaim_retired();
+        assert!(queued.iter().all(|clip| clip.upgrade().is_none()));
+        player.audition(Arc::new(vec![0.75; 128]), 16_000).unwrap();
+        assert_eq!(render(&mut playback, 1, 16_000.0), [0.75 * PREVIEW_GAIN]);
+    }
+
+    #[test]
+    fn shutdown_stops_even_an_audio_held_replacement_with_full_retirement() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![0.25; 128]), 16_000).unwrap();
+        render(&mut playback, 1, 16_000.0);
+        let replacement = Arc::new(vec![0.5; 128]);
+        let witness = Arc::downgrade(&replacement);
+        player.audition(replacement, 16_000).unwrap();
+
+        fn fill_retirement(playback: &mut PreviewPlayback) {
+            for _ in 0..QUEUE_CAPACITY {
+                assert!(
+                    playback
+                        .retired
+                        .push(PreviewClip {
+                            samples: Arc::new(vec![0.75; 128]),
+                            sample_rate: 16_000,
+                        })
+                        .is_ok()
+                );
+            }
+        }
+        fill_retirement(&mut playback);
+        assert_eq!(render(&mut playback, 1, 16_000.0), [0.225]);
+        assert!(playback.pending.is_some());
+        player.stop_and_clear();
+        // Model retirement refilling concurrently after the control-side drain.
+        fill_retirement(&mut playback);
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        assert!(witness.upgrade().is_some());
+        assert!(playback.pending.is_some());
+        player.reclaim_retired();
+        assert_eq!(render(&mut playback, 2, 16_000.0), [0.0, 0.0]);
+        player.reclaim_retired();
+        assert!(witness.upgrade().is_none());
     }
 }

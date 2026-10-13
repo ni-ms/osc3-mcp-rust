@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use symphonia::core::audio::SampleBuffer;
+use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
 use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
@@ -28,7 +28,17 @@ pub struct Clip {
 }
 
 /// Decode `path` to a mono clip. Returns a human-readable error on any failure.
+#[cfg(test)]
 pub fn load_clip(path: &Path) -> Result<Clip, String> {
+    load_clip_cancellable(path, &|| false)
+}
+
+/// Cancellation is checked between codec packets; local filesystem/codec calls
+/// themselves are synchronous. The absolute frame/rate bounds cap memory.
+pub fn load_clip_cancellable(path: &Path, stopped: &impl Fn() -> bool) -> Result<Clip, String> {
+    if stopped() {
+        return Err("Loading stopped.".into());
+    }
     let file = std::fs::File::open(path).map_err(|e| format!("open file: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
@@ -61,12 +71,13 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
     loop {
+        if stopped() {
+            return Err("Loading stopped or exceeded its time budget.".into());
+        }
         let packet = match format.next_packet() {
             Ok(p) => p,
             // End of stream (symphonia signals EOF as an IO error) — done.
-            Err(SymphoniaError::IoError(e))
-                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
+            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 break;
             }
             Err(SymphoniaError::ResetRequired) => break,
@@ -81,21 +92,20 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
             Ok(decoded) => {
                 let spec = *decoded.spec();
                 sample_rate = spec.rate.max(1);
+                if sample_rate > 384_000 || decoded.capacity() > 384_000 {
+                    return Err("Audio rate or packet exceeds the processing budget.".into());
+                }
                 let channels = spec.channels.count().max(1);
 
-                // Lazily size the interleaved scratch buffer to the decoder's
-                // block capacity (constant per codec).
-                if sample_buf.is_none() {
-                    sample_buf = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-                }
-
-                if let Some(buf) = sample_buf.as_mut() {
-                    buf.copy_interleaved_ref(decoded);
-                    // Downmix interleaved frames to mono by averaging channels.
-                    for frame in buf.samples().chunks(channels) {
-                        let sum: f32 = frame.iter().sum();
-                        samples.push(sum / channels as f32);
+                // Codecs can change packet capacity/channel layout after the
+                // first packet. Grow scratch before copying interleaved data.
+                for frame in interleaved_packet(&mut sample_buf, decoded)?.chunks(channels) {
+                    let sum: f32 = frame.iter().sum();
+                    let mono = sum / channels as f32;
+                    if !mono.is_finite() {
+                        return Err("Audio contains nonfinite samples.".into());
                     }
+                    samples.push(mono);
                 }
 
                 if samples.len() as f32 / sample_rate as f32 >= MAX_SECONDS {
@@ -126,4 +136,67 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
         name,
         duration_secs,
     })
+}
+
+fn interleaved_packet<'a>(
+    scratch: &'a mut Option<SampleBuffer<f32>>,
+    decoded: AudioBufferRef<'_>,
+) -> Result<&'a [f32], String> {
+    let spec = *decoded.spec();
+    if spec.channels.count() == 0 {
+        return Err("Decoded packet has no audio channels".into());
+    }
+    let required = decoded
+        .capacity()
+        .checked_mul(spec.channels.count())
+        .ok_or("Decoded packet exceeds the processing budget")?;
+    if scratch
+        .as_ref()
+        .is_none_or(|buffer| buffer.capacity() < required)
+    {
+        *scratch = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+    }
+    let buffer = scratch
+        .as_mut()
+        .ok_or("Decoded packet has no sample buffer")?;
+    buffer.copy_interleaved_ref(decoded);
+    Ok(buffer.samples())
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+    use std::borrow::Cow;
+    use symphonia::core::audio::{AudioBuffer, Channels, Signal, SignalSpec};
+    #[test]
+    fn later_larger_stereo_packet_grows_scratch_without_panicking_or_losing_samples() {
+        let mut scratch = None;
+        let mut first = AudioBuffer::<f32>::new(4, SignalSpec::new(16000, Channels::FRONT_LEFT));
+        first.render_reserved(None);
+        first.chan_mut(0).fill(0.25);
+        assert_eq!(
+            interleaved_packet(&mut scratch, AudioBufferRef::F32(Cow::Borrowed(&first))).unwrap(),
+            &[0.25; 4]
+        );
+        let mut next = AudioBuffer::<f32>::new(
+            8,
+            SignalSpec::new(16000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT),
+        );
+        next.render_reserved(None);
+        next.chan_mut(0).fill(0.5);
+        next.chan_mut(1).fill(-0.25);
+        let samples =
+            interleaved_packet(&mut scratch, AudioBufferRef::F32(Cow::Borrowed(&next))).unwrap();
+        assert_eq!(samples.len(), 16);
+        assert!(samples.chunks(2).all(|frame| frame == [0.5, -0.25]));
+    }
+    #[test]
+    fn cancelled_decode_returns_before_opening_a_source() {
+        assert!(
+            load_clip_cancellable(Path::new("missing.wav"), &|| true)
+                .err()
+                .unwrap()
+                .contains("stopped")
+        );
+    }
 }

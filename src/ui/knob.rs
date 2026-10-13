@@ -81,9 +81,8 @@ impl ParamKnob {
         // here). `draw` reads the current value straight from `param_base`, so
         // this binding only has to mark the view dirty.
         let entity = handle.entity();
-        let value_lens = ParamWidgetBase::make_lens(params, params_to_param, |p| {
-            p.modulated_normalized_value()
-        });
+        let value_lens =
+            ParamWidgetBase::make_lens(params, params_to_param, |p| p.modulated_normalized_value());
         Binding::new(handle.context(), value_lens, move |cx, _value| {
             cx.needs_redraw(entity);
         });
@@ -107,7 +106,8 @@ impl View for ParamKnob {
         let opacity = cx.opacity();
         let track_color = cx.background_color();
         let accent_color = cx.font_color();
-        let accent = vg::Color::from_argb(255, accent_color.r(), accent_color.g(), accent_color.b());
+        let accent =
+            vg::Color::from_argb(255, accent_color.r(), accent_color.g(), accent_color.b());
         let track = vg::Color::from_argb(255, track_color.r(), track_color.g(), track_color.b());
 
         let cx0 = bounds.x + bounds.w * 0.5;
@@ -216,7 +216,11 @@ impl View for ParamKnob {
             WindowEvent::MouseMove(_, y) if self.drag_active => {
                 let drag_delta = self.drag_start_y - y;
                 // Finer control while holding Shift.
-                let sensitivity = if cx.modifiers().shift() { 0.0008 } else { 0.005 };
+                let sensitivity = if cx.modifiers().shift() {
+                    0.0008
+                } else {
+                    0.005
+                };
                 self.drag_value = (self.drag_value + drag_delta * sensitivity).clamp(0.0, 1.0);
                 self.drag_start_y = *y;
                 self.param_base.set_normalized_value(cx, self.drag_value);

@@ -6,7 +6,7 @@ on:
     branches: [ "master" ]
   workflow_dispatch:
 permissions:
-  contents: write  # Required for tagging and releasing
+  contents: read
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -14,8 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # Required for tag comparison
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -31,12 +29,40 @@ jobs:
             zip
       - name: Run workspace regression tests
         run: cargo test --workspace --locked --verbose
+      - name: Verify Rust formatting
+        run: cargo fmt --all -- --check
       - name: Check all workspace targets
         run: cargo clippy --workspace --all-targets --locked
       - name: Build in release mode
         run: cargo build --release --locked --verbose
       - name: Bundle osc3-mcp-rust plugin
-        run: cargo xtask bundle osc3-mcp-rust
+        run: cargo xtask bundle osc3-mcp-rust --release --locked
+      - name: Archive bundles with executable permissions
+        run: tar -czf release-bundles.tar.gz -C target/bundled .
+      - name: Retain verified release bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundles
+          path: release-bundles.tar.gz
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Required for tag comparison
+      - name: Retrieve verified release bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundles
+      - name: Restore verified bundle permissions
+        run: |
+          mkdir -p target/bundled
+          tar -xzf release-bundles.tar.gz -C target/bundled
       - name: Get version from Cargo.toml
         id: get_version
         run: |

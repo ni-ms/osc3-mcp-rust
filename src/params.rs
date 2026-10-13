@@ -134,7 +134,11 @@ impl OscillatorParams {
             .with_value_to_string(formatters::v2s_f32_gain_to_db(2))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
 
-            octave: IntParam::new("Octave", default_octave, IntRange::Linear { min: -4, max: 4 }),
+            octave: IntParam::new(
+                "Octave",
+                default_octave,
+                IntRange::Linear { min: -4, max: 4 },
+            ),
 
             unison_voices: IntParam::new("Unison Voices", 1, IntRange::Linear { min: 1, max: 8 })
                 .with_unit(" voices"),

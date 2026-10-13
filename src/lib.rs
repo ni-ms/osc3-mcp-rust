@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod ai;
 mod audio_copy;
 mod dsp;
+mod jobs;
 mod params;
 mod ui;
 
@@ -14,6 +15,7 @@ pub use params::{AdsrParams, FilterMode, FilterParams, OscillatorParams, SinePar
 pub use ui::PeakMeter;
 
 use audio_copy::PreviewPlayer;
+use audio_copy::playback::PreviewPlayback;
 use dsp::{FrameParams, Voice};
 
 /// Number of polyphonic voices in the pool.
@@ -30,9 +32,10 @@ pub struct SineSynth {
     voices: Vec<Voice>,
     /// Output level published to the GUI meter. Lock-free; written once per block.
     peak_meter: Arc<PeakMeter>,
-    /// RT-safe preview player for the Audio Copy tab. Read on the audio thread,
-    /// written from the GUI thread.
+    /// Control-side preview producer shared with the Audio Copy tab.
     preview: Arc<PreviewPlayer>,
+    /// Playback and cursor are exclusively owned by the audio callback.
+    preview_playback: PreviewPlayback,
     audition_note: Arc<ui::keyboard::AuditionNote>,
     audition_voice: Voice,
     audition_active_note: u8,
@@ -46,12 +49,14 @@ impl Default for SineSynth {
             voices.push(Voice::new(sample_rate));
         }
 
+        let (preview, preview_playback) = PreviewPlayer::channel();
         Self {
             params: Arc::new(SineParams::default()),
             sample_rate,
             voices,
             peak_meter: Arc::new(PeakMeter::new()),
-            preview: Arc::new(PreviewPlayer::new()),
+            preview,
+            preview_playback,
             audition_note: Arc::new(ui::keyboard::AuditionNote::new()),
             audition_voice: Voice::new(sample_rate),
             audition_active_note: ui::keyboard::NOTE_OFF,
@@ -206,9 +211,9 @@ impl Plugin for SineSynth {
             }
         }
 
-        // Mix in any Audio Copy preview playback (RT-safe: reads a published
-        // buffer, no allocation).
-        self.preview.mix_into(buffer, self.sample_rate);
+        // Consume bounded preview commands and mix without allocating or
+        // destroying replaced sample buffers on the callback.
+        self.preview_playback.mix_into(buffer, self.sample_rate);
 
         // Publish the block peak to the GUI meter, decaying the previous value
         // so the bar releases smoothly. One relaxed load + store — RT-safe.

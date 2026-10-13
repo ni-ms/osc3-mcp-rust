@@ -3,10 +3,10 @@
 
 use crate::SineParams;
 use crate::ai::tools;
+use crate::jobs::JobTicket;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use vizia_plug::vizia::prelude::*;
 
 use super::chat_ui::{ChatEvent, Role};
@@ -278,25 +278,132 @@ fn role_str(role: Role) -> &'static str {
     }
 }
 
-/// OpenAI tool-call arguments arrive as a JSON *string*; parse it back to a
-/// `Value` (tolerating an already-parsed object or a missing/empty field).
-fn parse_arguments(raw: &Value) -> Value {
-    match raw {
-        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-        Value::Object(_) => raw.clone(),
-        _ => json!({}),
+/// Kept as a narrow adapter for gateways accepting either JSON text or objects.
+fn parse_arguments(raw: &Value) -> Result<Value, String> {
+    tools::parse_arguments(raw)
+}
+
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+#[cfg(test)]
+#[path = "network_tests.rs"]
+mod network_tests;
+
+/// Shared bounded request/body boundary; feature-specific prompts and round
+/// counts remain in their own runners.
+pub(crate) async fn request_response(
+    client: &reqwest::Client,
+    cfg: &AiConfig,
+    body: &Value,
+    ticket: &JobTicket,
+) -> Result<Value, String> {
+    request_response_with_timeout(client, cfg, body, ticket, NETWORK_TIMEOUT).await
+}
+
+async fn request_response_with_timeout(
+    client: &reqwest::Client,
+    cfg: &AiConfig,
+    body: &Value,
+    ticket: &JobTicket,
+    limit: Duration,
+) -> Result<Value, String> {
+    let exchange = async {
+        let mut response = cfg
+            .build_chat_request(client, body)
+            .send()
+            .await
+            .map_err(|error| format!("Network error: {error}"))?;
+        let status = response.status();
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+        {
+            return Err("AI response exceeded the 4 MiB limit".to_string());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| format!("Network body error: {error}"))?
+        {
+            if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+                return Err("AI response exceeded the 4 MiB limit".to_string());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if !status.is_success() {
+            let detail = String::from_utf8_lossy(&bytes)
+                .chars()
+                .take(300)
+                .collect::<String>();
+            return Err(cfg.api_error(status.as_u16(), &detail));
+        }
+        let payload: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Could not parse response: {error}"))?;
+        validate_response(&payload)?;
+        Ok(payload)
+    };
+    match tools::bounded(ticket, limit, exchange).await {
+        Ok(result) => result,
+        Err(tools::CommandOutcome::Cancelled) => Err("Request cancelled".into()),
+        Err(_) => Err(format!(
+            "Network request timed out after {:.2} seconds",
+            limit.as_secs_f32()
+        )),
     }
 }
 
+fn validate_response(payload: &Value) -> Result<(), String> {
+    let message = payload
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .and_then(Value::as_object)
+        .ok_or("Invalid AI response: expected choices[0].message")?;
+    let tool_calls = match message.get("tool_calls") {
+        Some(Value::Array(calls)) => calls.as_slice(),
+        None | Some(Value::Null) => &[],
+        _ => return Err("Invalid AI response: tool_calls must be an array".into()),
+    };
+    match message.get("content") {
+        Some(Value::String(_)) => (),
+        None | Some(Value::Null) if !tool_calls.is_empty() => (),
+        _ => return Err("Invalid AI response: expected text content or tool calls".into()),
+    }
+    for call in tool_calls {
+        if call
+            .get("id")
+            .and_then(Value::as_str)
+            .is_none_or(|id| id.is_empty())
+            || call
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(Value::as_str)
+                .is_none_or(|name| name.is_empty())
+            || call
+                .get("function")
+                .and_then(|function| function.get("arguments"))
+                .is_none()
+        {
+            return Err("Invalid AI response: incomplete tool call".into());
+        }
+    }
+    Ok(())
+}
+
 /// Run a full request/response exchange, executing any tool calls in-plugin and
-/// looping until the model returns a plain-text reply. Always ends by emitting a
-/// `ChatEvent::Receive` (success or error) so the UI clears its "sending" state.
+/// looping until the model returns a plain-text reply. Current operations emit
+/// an identified success/error completion; cancelled or obsolete work exits
+/// quietly and cannot clear a newer operation's state.
 pub async fn run_conversation(
     proxy: &mut ContextProxy,
     params: &SineParams,
     cfg: &AiConfig,
     convo: Vec<(Role, String)>,
-    cancel: Arc<AtomicBool>,
+    ticket: JobTicket,
+    client: &reqwest::Client,
 ) {
     let model = cfg.request_model();
 
@@ -308,12 +415,12 @@ pub async fn run_conversation(
         messages.push(json!({ "role": role_str(*role), "content": text }));
     }
 
-    let client = reqwest::Client::new();
+    let mut executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::Chat);
 
     for _ in 0..MAX_ROUNDS {
         // Bail out between rounds if the user pressed Stop. The UI already reset
         // its "sending" state, so we exit quietly without another Receive.
-        if cancel.load(Ordering::Relaxed) {
+        if !ticket.is_current() {
             return;
         }
 
@@ -324,27 +431,12 @@ pub async fn run_conversation(
             "temperature": cfg.temperature,
         });
 
-        let resp = match cfg.build_chat_request(&client, &body).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = proxy.emit(ChatEvent::Receive(format!("Network error: {e}")));
-                return;
-            }
-        };
-
-        if !resp.status().is_success() {
-            let code = resp.status();
-            let detail = resp.text().await.unwrap_or_default();
-            let detail = detail.chars().take(300).collect::<String>();
-            let msg = cfg.api_error(code.as_u16(), &detail);
-            let _ = proxy.emit(ChatEvent::Receive(msg));
-            return;
-        }
-
-        let payload: Value = match resp.json().await {
-            Ok(j) => j,
-            Err(e) => {
-                let _ = proxy.emit(ChatEvent::Receive(format!("Could not parse response: {e}")));
+        let payload = match request_response(client, cfg, &body, &ticket).await {
+            Ok(payload) => payload,
+            Err(error) => {
+                if ticket.is_current() {
+                    let _ = proxy.emit(ChatEvent::Receive(ticket.clone(), error));
+                }
                 return;
             }
         };
@@ -362,13 +454,13 @@ pub async fn run_conversation(
             } else {
                 text
             };
-            let _ = proxy.emit(ChatEvent::Receive(reply));
+            let _ = proxy.emit(ChatEvent::Receive(ticket.clone(), reply));
             return;
         }
 
         // Don't apply a fresh batch of parameter writes if the user stopped
         // while the request was in flight.
-        if cancel.load(Ordering::Relaxed) {
+        if !ticket.is_current() {
             return;
         }
 
@@ -379,8 +471,13 @@ pub async fn run_conversation(
         for call in &tool_calls {
             let id = call["id"].as_str().unwrap_or_default();
             let name = call["function"]["name"].as_str().unwrap_or_default();
-            let args = parse_arguments(&call["function"]["arguments"]);
-            let result = tools::dispatch(proxy, params, name, &args);
+            let result = match parse_arguments(&call["function"]["arguments"]) {
+                Ok(args) => executor.dispatch(proxy, name, &args).await,
+                Err(error) => tools::CommandOutcome::Failed(error).value(),
+            };
+            if !ticket.is_current() {
+                return;
+            }
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": id,
@@ -390,6 +487,7 @@ pub async fn run_conversation(
     }
 
     let _ = proxy.emit(ChatEvent::Receive(
+        ticket.clone(),
         "Stopped after too many tool calls — try a more specific request.".to_string(),
     ));
 }
