@@ -34,7 +34,7 @@ struct Data {
 impl Model for Data {}
 
 pub(crate) fn default_state() -> Arc<ViziaState> {
-    ViziaState::new(|| (780, 820))
+    ViziaState::new(|| (960, 640))
 }
 
 // Only property names this `vizia_style` revision actually parses are used here
@@ -311,8 +311,7 @@ fn enum_dropdown<T: Enum + PartialEq + Copy + Send + Sync + 'static>(
                             cx,
                             Data::params.map(move |p| label(&map(p).value()).to_owned()),
                         )
-                        .font_size(10.0)
-                        .color(ColorPalette::TEXT_HIGH);
+                        .font_size(10.0);
                         Label::new(cx, "▼")
                             .font_size(8.0)
                             .color(ColorPalette::TEXT_MED);
@@ -454,6 +453,106 @@ fn create_osc_section(
     .height(Pixels(174.0));
 }
 
+fn slider_row<P: Param + 'static>(
+    cx: &mut Context,
+    label: &str,
+    accent: Color,
+    map: impl Fn(&Arc<SineParams>) -> &P + Copy + 'static,
+) {
+    HStack::new(cx, |cx| {
+        Label::new(cx, label).width(Pixels(76.0));
+        super::slider::ParamSlider::new(cx, Data::params, map)
+            .height(Pixels(20.0))
+            .color(accent);
+        Label::new(
+            cx,
+            ParamWidgetBase::make_lens(Data::params, map, |p| {
+                p.normalized_value_to_string(p.modulated_normalized_value(), true)
+            }),
+        )
+        .width(Pixels(72.0))
+        .text_align(TextAlign::Right);
+    })
+    .height(Pixels(22.0))
+    .gap(Pixels(4.0))
+    .alignment(Alignment::Center);
+}
+
+fn glass_oscillator(
+    cx: &mut Context,
+    title: &str,
+    accent: Color,
+    osc: fn(&SineParams) -> &OscillatorParams,
+) {
+    VStack::new(cx, |cx| {
+        HStack::new(cx, |cx| {
+            Label::new(cx, title).class("glass-title");
+            Element::new(cx).width(Stretch(1.0));
+            enum_dropdown(
+                cx,
+                move |p| &osc(p).waveform,
+                &[
+                    Waveform::Sine,
+                    Waveform::Sawtooth,
+                    Waveform::Square,
+                    Waveform::Triangle,
+                ],
+                waveform_to_str,
+                96.0,
+            );
+        })
+        .height(Pixels(28.0))
+        .alignment(Alignment::Center);
+        let inputs = Data::params.map(move |p| {
+            let osc = osc(p);
+            (
+                osc.waveform.value().to_index(),
+                osc.phase.value(),
+                osc.gain.modulated_normalized_value(),
+                osc.detune.value(),
+            )
+        });
+        Binding::new(cx, inputs, move |cx, inputs| {
+            let (wave, phase, gain, cents) = inputs.get(cx);
+            let paths = (0..9)
+                .map(|layer| {
+                    super::graph::Graph::curve(|x| {
+                        let cycles = x * 1.85 * 2.0_f32.powf(cents / 1200.0) + phase;
+                        let sample = crate::dsp::oscillator::UnisonOscillator::generate_waveform(
+                            Waveform::from_index(wave),
+                            cycles * std::f32::consts::TAU,
+                        );
+                        0.62 - sample * (0.15 + 0.16 * gain) - layer as f32 * 0.03
+                    })
+                })
+                .collect();
+            super::graph::Graph::show(cx, paths, accent, 58.0);
+        });
+        TabSwitcher::build(
+            cx,
+            vec![
+                TabDefinition::new("tone", "Tone").with_width(72.0),
+                TabDefinition::new("unison", "Unison").with_width(72.0),
+            ],
+            move |cx, id, _| {
+                if id == "tone" {
+                    slider_row(cx, "Frequency", accent, move |p| &osc(p).frequency);
+                    slider_row(cx, "Octave", accent, move |p| &osc(p).octave);
+                    slider_row(cx, "Phase", accent, move |p| &osc(p).phase);
+                    slider_row(cx, "Gain", accent, move |p| &osc(p).gain);
+                    slider_row(cx, "Detune", accent, move |p| &osc(p).detune);
+                } else {
+                    slider_row(cx, "Voices", accent, move |p| &osc(p).unison_voices);
+                    slider_row(cx, "Detune", accent, move |p| &osc(p).unison_detune);
+                    slider_row(cx, "Blend", accent, move |p| &osc(p).unison_blend);
+                    slider_row(cx, "Volume", accent, move |p| &osc(p).unison_volume);
+                }
+            },
+        );
+    })
+    .class("glass-card");
+}
+
 fn oscillator_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
         create_osc_section(
@@ -568,6 +667,8 @@ pub(crate) fn create(
         cx.add_stylesheet(crate::ai::chat_ui::CHAT_STYLES).ok();
         cx.add_stylesheet(crate::audio_copy::AUDIO_COPY_STYLES).ok();
         cx.add_stylesheet(SETTINGS_CSS).ok();
+        cx.add_stylesheet(include_str!("glass.css"))
+            .expect("Glass stylesheet");
 
         Data {
             params: params.clone(),
@@ -609,6 +710,7 @@ pub(crate) fn create(
             .class("header");
 
             let main_tabs = vec![
+                TabDefinition::new("synth", "Synth"),
                 TabDefinition::new("oscillators", "OSCILLATORS"),
                 TabDefinition::new("envelope", "ENVELOPE"),
                 TabDefinition::new("filters_fx", "FILTER"),
@@ -618,6 +720,15 @@ pub(crate) fn create(
 
             TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
+                    "synth" => {
+                        VStack::new(cx, |cx| {
+                            glass_oscillator(cx, "Oscillator 1", Color::rgb(114, 79, 222), |p| {
+                                &p.osc1
+                            })
+                        })
+                        .width(Pixels(300.0))
+                        .height(Pixels(250.0));
+                    }
                     "oscillators" => oscillator_panel(cx),
                     "filters_fx" => filter_panel(cx),
                     "envelope" => envelope_panel(cx),

@@ -102,7 +102,7 @@ impl UnisonOscillator {
         mono_sample * (1.0 - blend) + unison_sample * blend
     }
 
-    fn generate_waveform(waveform: Waveform, phase: f32) -> f32 {
+    pub(crate) fn generate_waveform(waveform: Waveform, phase: f32) -> f32 {
         match waveform {
             Waveform::Sine => phase.sin(),
             Waveform::Square => {

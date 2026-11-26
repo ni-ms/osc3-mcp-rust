@@ -1,0 +1,23 @@
+.root {
+    background-color: #cdc9f2;
+    background-image: linear-gradient(125deg, #d5cef6 0%, #c0c9fa 24%, #eed3ee 43%, #b9def6 67%, #cdc3f2 85%, #dfdcfa 100%);
+}
+.glass-card {
+    background-color: rgba(245, 244, 255, 0.48);
+    background-image: linear-gradient(150deg, rgba(255,255,255,0.48), rgba(220,216,255,0.22));
+    border: 1px solid rgba(255,255,255,0.92);
+    corner-radius: 15px;
+    padding: 12px;
+    gap: 5px;
+}
+.glass-card label { color: #25204e; font-size: 12px; }
+.glass-card .glass-title { color: #20144c; font-size: 17px; font-weight: 700; }
+.glass-card button.dropdown-trigger, .glass-card button.tab {
+    background-color: #eae6fc;
+    border: 1px solid #ffffff;
+    corner-radius: 6px;
+}
+.glass-card button.tab.active { background-color: #d0c4fa; }
+.glass-card .tabbar { background-color: transparent; border-width: 0px; }
+.glass-card .dropdown-list { background-color: #efedfc; }
+.glass-card .dropdown-option:hover { background-color: #d4cafa; }
