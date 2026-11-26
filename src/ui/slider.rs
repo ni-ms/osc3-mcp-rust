@@ -75,7 +75,9 @@ impl View for ParamSlider {
                 self.set_at(cx, *x);
                 meta.consume();
             }
-            WindowEvent::MouseUp(MouseButton::Left) if self.dragging => {
+            WindowEvent::MouseUp(MouseButton::Left) | WindowEvent::WindowFocused(false)
+                if self.dragging =>
+            {
                 self.dragging = false;
                 self.parameter.end_set_parameter(cx);
                 cx.release();

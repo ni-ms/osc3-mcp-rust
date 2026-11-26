@@ -10,19 +10,12 @@ use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 
 struct ColorPalette;
 impl ColorPalette {
-    pub const OSC1_ACCENT: Color = Color::rgb(56, 189, 248); // Cyan
-    pub const OSC2_ACCENT: Color = Color::rgb(34, 197, 94); // Emerald
-    pub const OSC3_ACCENT: Color = Color::rgb(244, 63, 94); // Rose
     pub const FILTER_ACCENT: Color = Color::rgb(168, 85, 247); // Purple
     pub const ENV_ACCENT: Color = Color::rgb(129, 140, 248); // Indigo
-    pub const TEXT_HIGH: Color = Color::rgb(248, 250, 252);
     pub const TEXT_MED: Color = Color::rgb(148, 163, 184);
 }
 
 /// Per-oscillator knob accent classes (defined in `knob::KNOB_CSS`).
-const ACCENT_OSC1: &str = "accent-cyan";
-const ACCENT_OSC2: &str = "accent-emerald";
-const ACCENT_OSC3: &str = "accent-rose";
 const ACCENT_FILTER: &str = "accent-purple";
 const ACCENT_DEFAULT: &str = "accent-indigo";
 
@@ -212,70 +205,6 @@ const UI_STYLESHEET: &str = r#"
     }
 "#;
 
-fn adjust_octave(
-    cx: &mut EventContext,
-    params_arc: &Arc<SineParams>,
-    map: impl Fn(&SineParams) -> &nice_plug::prelude::IntParam,
-    delta: i32,
-) {
-    let param = map(params_arc);
-    let current = param.modulated_plain_value();
-    // The parameter's normalization uses its own host range for clamping.
-    emit_set(param, current + delta, &mut |event| cx.emit(event));
-}
-
-pub fn octave_counter<L>(
-    cx: &mut Context,
-    params: L,
-    octave_map: impl Fn(&SineParams) -> &nice_plug::prelude::IntParam + Copy + Send + Sync + 'static,
-) -> Handle<'_, impl View>
-where
-    L: Lens<Target = Arc<SineParams>> + Clone + 'static + Send + Sync,
-{
-    VStack::new(cx, |cx| {
-        Label::new(cx, "OCTAVE").class("knob-label");
-        HStack::new(cx, |cx| {
-            Button::new(cx, |cx| {
-                Label::new(cx, "−")
-                    .color(ColorPalette::TEXT_HIGH)
-                    .font_size(14.0)
-            })
-            .class("counter-btn")
-            .cursor(CursorIcon::Hand)
-            .on_press({
-                move |cx| {
-                    let p = params.get(cx);
-                    adjust_octave(cx, &p, octave_map, -1);
-                }
-            });
-
-            Label::new(
-                cx,
-                params.map(move |p| format!("{:+}", octave_map(p).modulated_plain_value())),
-            )
-            .class("counter-value");
-
-            Button::new(cx, |cx| {
-                Label::new(cx, "+")
-                    .color(ColorPalette::TEXT_HIGH)
-                    .font_size(14.0)
-            })
-            .class("counter-btn")
-            .cursor(CursorIcon::Hand)
-            .on_press({
-                move |cx| {
-                    let p = params.get(cx);
-                    adjust_octave(cx, &p, octave_map, 1);
-                }
-            });
-        })
-        .width(Pixels(84.0))
-        .height(Pixels(24.0))
-        .class("octave-counter");
-    })
-    .class("knob-stack")
-}
-
 fn waveform_to_str(w: &Waveform) -> &'static str {
     match w {
         Waveform::Sine => "Sine",
@@ -390,69 +319,6 @@ fn module_header(cx: &mut Context, title: &str, accent: Color) {
     .class("module-head");
 }
 
-/// Builds one oscillator module card. `osc` selects which of the three
-/// oscillator param groups this section drives; every knob is derived from it,
-/// so the three call sites differ only by selector and accent colour.
-fn create_osc_section(
-    cx: &mut Context,
-    title: &str,
-    accent: Color,
-    accent_class: &'static str,
-    osc: impl Fn(&SineParams) -> &OscillatorParams + Copy + Send + Sync + 'static,
-) {
-    VStack::new(cx, |cx| {
-        module_header(cx, title, accent);
-
-        let tabs = vec![
-            TabDefinition::new("wave", "Waveform").with_width(80.0),
-            TabDefinition::new("unison", "Unison").with_width(80.0),
-        ];
-        TabSwitcher::build(cx, tabs, move |cx, id, _| match id {
-            "wave" => {
-                HStack::new(cx, |cx| {
-                    VStack::new(cx, |cx| {
-                        Label::new(cx, "SHAPE").class("knob-label");
-                        enum_dropdown(
-                            cx,
-                            move |p| &osc(p).waveform,
-                            &[
-                                Waveform::Sine,
-                                Waveform::Square,
-                                Waveform::Triangle,
-                                Waveform::Sawtooth,
-                            ],
-                            waveform_to_str,
-                            96.0,
-                        );
-                    })
-                    .class("knob-stack");
-                    octave_counter(cx, Data::params, move |p| &osc(p).octave);
-                    knob_cell(cx, "FREQ", accent_class, move |p| &osc(p).frequency);
-                    knob_cell(cx, "DETUNE", accent_class, move |p| &osc(p).detune);
-                    knob_cell(cx, "PHASE", accent_class, move |p| &osc(p).phase);
-                    knob_cell(cx, "LEVEL", accent_class, move |p| &osc(p).gain);
-                })
-                .gap(Pixels(16.0))
-                .alignment(Alignment::Center);
-            }
-            "unison" => {
-                HStack::new(cx, |cx| {
-                    knob_cell(cx, "VOICES", accent_class, move |p| &osc(p).unison_voices);
-                    knob_cell(cx, "DETUNE", accent_class, move |p| &osc(p).unison_detune);
-                    knob_cell(cx, "BLEND", accent_class, move |p| &osc(p).unison_blend);
-                    knob_cell(cx, "GAIN", accent_class, move |p| &osc(p).unison_volume);
-                })
-                .gap(Pixels(16.0))
-                .alignment(Alignment::Center);
-            }
-            _ => {}
-        })
-        .height(Pixels(112.0));
-    })
-    .class("module-card")
-    .height(Pixels(174.0));
-}
-
 fn slider_row<P: Param + 'static>(
     cx: &mut Context,
     label: &str,
@@ -554,31 +420,13 @@ fn glass_oscillator(
 }
 
 fn oscillator_panel(cx: &mut Context) {
-    VStack::new(cx, |cx| {
-        create_osc_section(
-            cx,
-            "OSCILLATOR 1",
-            ColorPalette::OSC1_ACCENT,
-            ACCENT_OSC1,
-            |p| &p.osc1,
-        );
-        create_osc_section(
-            cx,
-            "OSCILLATOR 2",
-            ColorPalette::OSC2_ACCENT,
-            ACCENT_OSC2,
-            |p| &p.osc2,
-        );
-        create_osc_section(
-            cx,
-            "OSCILLATOR 3",
-            ColorPalette::OSC3_ACCENT,
-            ACCENT_OSC3,
-            |p| &p.osc3,
-        );
+    HStack::new(cx, |cx| {
+        glass_oscillator(cx, "Oscillator 1", Color::rgb(106, 74, 211), |p| &p.osc1);
+        glass_oscillator(cx, "Oscillator 2", Color::rgb(194, 75, 101), |p| &p.osc2);
+        glass_oscillator(cx, "Oscillator 3", Color::rgb(118, 71, 202), |p| &p.osc3);
     })
-    .gap(Pixels(12.0))
-    .height(Auto);
+    .gap(Pixels(10.0))
+    .height(Pixels(268.0));
 }
 
 fn filter_panel(cx: &mut Context) {
@@ -711,7 +559,6 @@ pub(crate) fn create(
 
             let main_tabs = vec![
                 TabDefinition::new("synth", "Synth"),
-                TabDefinition::new("oscillators", "OSCILLATORS"),
                 TabDefinition::new("envelope", "ENVELOPE"),
                 TabDefinition::new("filters_fx", "FILTER"),
                 TabDefinition::new("ai", "AI ASSIST"),
@@ -720,16 +567,7 @@ pub(crate) fn create(
 
             TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
-                    "synth" => {
-                        VStack::new(cx, |cx| {
-                            glass_oscillator(cx, "Oscillator 1", Color::rgb(114, 79, 222), |p| {
-                                &p.osc1
-                            })
-                        })
-                        .width(Pixels(300.0))
-                        .height(Pixels(250.0));
-                    }
-                    "oscillators" => oscillator_panel(cx),
+                    "synth" => oscillator_panel(cx),
                     "filters_fx" => filter_panel(cx),
                     "envelope" => envelope_panel(cx),
                     "ai" => {
