@@ -27,7 +27,10 @@ const NUM_VOICES: usize = 16;
 /// block rates).
 const METER_DECAY: f32 = 0.85;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 pub struct SineSynth {
+    editor_sample_rate: Arc<AtomicU32>,
     params: Arc<SineParams>,
     sample_rate: f32,
     voices: Vec<Voice>,
@@ -54,6 +57,7 @@ impl Default for SineSynth {
         Self {
             params: Arc::new(SineParams::default()),
             sample_rate,
+            editor_sample_rate: Arc::new(AtomicU32::new(sample_rate.to_bits())),
             voices,
             peak_meter: Arc::new(PeakMeter::new()),
             preview,
@@ -145,6 +149,7 @@ impl Plugin for SineSynth {
         ui::editor::create(
             self.params.clone(),
             self.peak_meter.clone(),
+            self.editor_sample_rate.clone(),
             self.preview.clone(),
             self.audition_note.clone(),
             self.params.editor_state.clone(),
@@ -158,6 +163,8 @@ impl Plugin for SineSynth {
         _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate;
+        self.editor_sample_rate
+            .store(self.sample_rate.to_bits(), Ordering::Relaxed);
         self.audition_voice.set_sample_rate(self.sample_rate);
         for voice in &mut self.voices {
             voice.set_sample_rate(self.sample_rate);

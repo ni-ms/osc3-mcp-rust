@@ -92,7 +92,7 @@ impl Keyboard {
             paint.set_color(if *n == note {
                 vg::Color::from_rgb(129, 140, 248)
             } else {
-                vg::Color::from_rgb(218, 226, 237)
+                vg::Color::from_rgb(246, 244, 255)
             });
             let x = b.x + i as f32 * w;
             canvas.draw_round_rect(
@@ -102,7 +102,7 @@ impl Keyboard {
                 &paint,
             );
             if *n % 12 == 0 {
-                paint.set_color(vg::Color::from_rgb(100, 116, 139));
+                paint.set_color(vg::Color::from_rgb(95, 85, 123));
                 canvas.draw_circle((x + w * 0.5, b.y + b.h - 10.0), 2.0, &paint);
             }
         }
@@ -110,7 +110,7 @@ impl Keyboard {
             paint.set_color(if n == note {
                 vg::Color::from_rgb(99, 102, 241)
             } else {
-                vg::Color::from_rgb(22, 29, 42)
+                vg::Color::from_rgb(45, 36, 77)
             });
             let x = b.x + (i + 1) as f32 * w;
             canvas.draw_round_rect(

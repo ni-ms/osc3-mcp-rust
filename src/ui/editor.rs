@@ -4,6 +4,7 @@ use crate::parameter_access::emit_set;
 use crate::{AdsrParams, FilterMode, OscillatorParams, SineParams, Waveform};
 use nice_plug::prelude::{Enum, EnumParam, Param};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
 use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
@@ -11,7 +12,6 @@ use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 struct ColorPalette;
 impl ColorPalette {
     pub const FILTER_ACCENT: Color = Color::rgb(168, 85, 247); // Purple
-    pub const ENV_ACCENT: Color = Color::rgb(129, 140, 248); // Indigo
     pub const TEXT_MED: Color = Color::rgb(148, 163, 184);
 }
 
@@ -21,6 +21,7 @@ const ACCENT_DEFAULT: &str = "accent-indigo";
 
 #[derive(Lens)]
 struct Data {
+    sample_rate: Arc<AtomicU32>,
     params: Arc<SineParams>,
 }
 
@@ -293,7 +294,7 @@ where
     VStack::new(cx, |cx| {
         Label::new(cx, label).class("knob-label");
         ParamKnob::new(cx, Data::params, map)
-            .size(Pixels(44.0))
+            .size(Pixels(28.0))
             .class(accent);
         Label::new(
             cx,
@@ -304,19 +305,6 @@ where
         .class("knob-value");
     })
     .class("knob-stack");
-}
-
-/// A small accent bar + uppercase title used as a module header.
-fn module_header(cx: &mut Context, title: &str, accent: Color) {
-    HStack::new(cx, |cx| {
-        Element::new(cx)
-            .width(Pixels(3.0))
-            .height(Pixels(14.0))
-            .background_color(accent)
-            .corner_radius(Pixels(1.5));
-        Label::new(cx, title).class("module-title");
-    })
-    .class("module-head");
 }
 
 fn slider_row<P: Param + 'static>(
@@ -426,69 +414,124 @@ fn oscillator_panel(cx: &mut Context) {
         glass_oscillator(cx, "Oscillator 3", Color::rgb(118, 71, 202), |p| &p.osc3);
     })
     .gap(Pixels(10.0))
-    .height(Pixels(268.0));
+    .height(Pixels(262.0));
 }
 
 fn filter_panel(cx: &mut Context) {
+    let rate = Data::sample_rate.get(cx);
     VStack::new(cx, |cx| {
-        VStack::new(cx, |cx| {
-            module_header(cx, "FILTER ENGINE", ColorPalette::FILTER_ACCENT);
-            HStack::new(cx, |cx| {
-                VStack::new(cx, |cx| {
-                    Label::new(cx, "MODE").class("knob-label");
-                    enum_dropdown(
-                        cx,
-                        |p| &p.filter.mode,
-                        &[
-                            FilterMode::LowPass,
-                            FilterMode::HighPass,
-                            FilterMode::BandPass,
-                            FilterMode::Notch,
-                        ],
-                        filter_mode_to_str,
-                        110.0,
-                    );
-                })
-                .class("knob-stack");
-                knob_cell(cx, "CUTOFF", ACCENT_FILTER, |p| &p.filter.cutoff);
-                knob_cell(cx, "RES", ACCENT_FILTER, |p| &p.filter.resonance);
-                knob_cell(cx, "DRIVE", ACCENT_FILTER, |p| &p.filter.drive);
-            })
-            .gap(Pixels(16.0))
-            .alignment(Alignment::Center);
+        HStack::new(cx, |cx| {
+            Label::new(cx, "Filter").class("glass-title");
+            Element::new(cx).width(Stretch(1.0));
+            enum_dropdown(
+                cx,
+                |p| &p.filter.mode,
+                &[
+                    FilterMode::LowPass,
+                    FilterMode::HighPass,
+                    FilterMode::BandPass,
+                    FilterMode::Notch,
+                ],
+                filter_mode_to_str,
+                108.0,
+            );
         })
-        .class("module-card");
+        .height(Pixels(26.0));
+        Binding::new(
+            cx,
+            Data::params.map(move |p| {
+                (
+                    p.filter.mode.value().to_index(),
+                    p.filter.cutoff.value(),
+                    p.filter.resonance.value(),
+                    rate.load(Ordering::Relaxed),
+                )
+            }),
+            |cx, inputs| {
+                let (mode, cutoff, resonance, rate) = inputs.get(cx);
+                let rate = f32::from_bits(rate);
+                let mut filter = crate::dsp::filter::BiquadFilter::new(rate);
+                filter.set_coefficients(FilterMode::from_index(mode), cutoff, resonance);
+                let top = 20000.0_f32.min(rate * 0.49);
+                let curve = super::graph::Graph::curve(|x| {
+                    let db = filter.magnitude_db(20.0 * (top / 20.0).powf(x));
+                    (18.0 - db.clamp(-42.0, 18.0)) / 60.0
+                });
+                super::graph::Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 58.0);
+            },
+        );
+        HStack::new(cx, |cx| {
+            knob_cell(cx, "Cutoff", ACCENT_FILTER, |p| &p.filter.cutoff);
+            knob_cell(cx, "Resonance", ACCENT_FILTER, |p| &p.filter.resonance);
+            knob_cell(cx, "Drive", ACCENT_FILTER, |p| &p.filter.drive);
+        })
+        .alignment(Alignment::Center)
+        .gap(Pixels(32.0));
     })
-    .gap(Pixels(12.0));
+    .class("glass-card");
 }
 
 fn envelope_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
-        VStack::new(cx, |cx| {
-            module_header(cx, "AMPLITUDE ENVELOPE", ColorPalette::ENV_ACCENT);
-            HStack::new(cx, |cx| {
-                envelope_knobs(cx, ACCENT_DEFAULT, |p| &p.adsr);
-            })
-            .gap(Pixels(16.0))
-            .alignment(Alignment::Center);
-        })
-        .class("module-card");
-
-        // Filter envelope: same ADSR shape, plus a bipolar
-        // AMOUNT (octaves) that sets how far it sweeps the
-        // cutoff. AMOUNT = 0 leaves the filter static.
-        VStack::new(cx, |cx| {
-            module_header(cx, "FILTER ENVELOPE", ColorPalette::FILTER_ACCENT);
-            HStack::new(cx, |cx| {
-                knob_cell(cx, "AMOUNT", ACCENT_FILTER, |p| &p.filter.env_amount);
-                envelope_knobs(cx, ACCENT_FILTER, |p| &p.filter_env);
-            })
-            .gap(Pixels(16.0))
-            .alignment(Alignment::Center);
-        })
-        .class("module-card");
+        Label::new(cx, "Envelope")
+            .class("glass-title")
+            .height(Pixels(22.0));
+        TabSwitcher::build(
+            cx,
+            vec![
+                TabDefinition::new("amp", "Amp").with_width(60.0),
+                TabDefinition::new("filter_env", "Filter").with_width(60.0),
+            ],
+            |cx, id, _| {
+                let filter = id == "filter_env";
+                let env: fn(&SineParams) -> &AdsrParams = if filter {
+                    |p| &p.filter_env
+                } else {
+                    |p| &p.adsr
+                };
+                Binding::new(
+                    cx,
+                    Data::params.map(move |p| {
+                        let e = env(p);
+                        (
+                            e.attack.value(),
+                            e.decay.value(),
+                            e.sustain.value(),
+                            e.release.value(),
+                        )
+                    }),
+                    |cx, inputs| {
+                        let (a, d, s, r) = inputs.get(cx);
+                        // Sustain has no fixed duration. Show a held note between decay and release.
+                        let hold = (a + d + r) * 0.25;
+                        let curve = super::graph::Graph::curve(|x| {
+                            let t = x * (a + d + hold + r);
+                            let level = if t < a {
+                                1.0 - (-5.0 * t / a).exp()
+                            } else if t < a + d {
+                                s + (1.0 - s) * (-5.0 * (t - a) / d).exp()
+                            } else if t < a + d + hold {
+                                s
+                            } else {
+                                s * (-5.0 * (t - a - d - hold) / r.max(1e-6)).exp()
+                            };
+                            0.94 - 0.88 * level
+                        });
+                        super::graph::Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 46.0);
+                    },
+                );
+                HStack::new(cx, |cx| {
+                    envelope_knobs(cx, ACCENT_DEFAULT, env);
+                    if filter {
+                        knob_cell(cx, "Amount", ACCENT_FILTER, |p| &p.filter.env_amount);
+                    }
+                })
+                .alignment(Alignment::Center)
+                .gap(Pixels(10.0));
+            },
+        );
     })
-    .gap(Pixels(12.0));
+    .class("glass-card");
 }
 
 fn envelope_knobs(cx: &mut Context, accent: &str, env: fn(&SineParams) -> &AdsrParams) {
@@ -501,6 +544,7 @@ fn envelope_knobs(cx: &mut Context, accent: &str, env: fn(&SineParams) -> &AdsrP
 pub(crate) fn create(
     params: Arc<SineParams>,
     peak: Arc<PeakMeter>,
+    sample_rate: Arc<AtomicU32>,
     preview: Arc<crate::audio_copy::PreviewPlayer>,
     audition_note: Arc<super::keyboard::AuditionNote>,
     editor_state: Arc<ViziaState>,
@@ -519,6 +563,7 @@ pub(crate) fn create(
             .expect("Glass stylesheet");
 
         Data {
+            sample_rate: sample_rate.clone(),
             params: params.clone(),
         }
         .build(cx);
@@ -559,17 +604,20 @@ pub(crate) fn create(
 
             let main_tabs = vec![
                 TabDefinition::new("synth", "Synth"),
-                TabDefinition::new("envelope", "ENVELOPE"),
-                TabDefinition::new("filters_fx", "FILTER"),
                 TabDefinition::new("ai", "AI ASSIST"),
                 TabDefinition::new("audio_copy", "AUDIO COPY"),
             ];
 
             TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
-                    "synth" => oscillator_panel(cx),
-                    "filters_fx" => filter_panel(cx),
-                    "envelope" => envelope_panel(cx),
+                    "synth" => {
+                        oscillator_panel(cx);
+                        HStack::new(cx, |cx| {
+                            filter_panel(cx);
+                            envelope_panel(cx);
+                        })
+                        .gap(Pixels(10.0));
+                    }
                     "ai" => {
                         crate::ai::chat_ui::chat_panel(cx);
                     }
@@ -578,7 +626,8 @@ pub(crate) fn create(
                     }
                     _ => {}
                 })
-                .padding(Pixels(18.0));
+                .gap(Pixels(8.0))
+                .padding(Pixels(10.0));
             })
             .width(Stretch(1.0))
             .height(Stretch(1.0));
@@ -595,7 +644,7 @@ pub(crate) fn create(
                 super::keyboard::Keyboard::new(cx, audition_note.clone());
             })
             .class("audition-panel")
-            .height(Pixels(132.0))
+            .height(Pixels(84.0))
             .padding(Pixels(12.0))
             .padding_left(Pixels(20.0))
             .padding_right(Pixels(20.0))

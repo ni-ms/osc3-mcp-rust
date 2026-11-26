@@ -77,6 +77,19 @@ impl BiquadFilter {
         }
     }
 
+    /// Small-signal magnitude of the configured biquad at a frequency in Hz.
+    pub(crate) fn magnitude_db(&self, hz: f32) -> f32 {
+        let omega = std::f64::consts::TAU * hz as f64 / self.sample_rate as f64;
+        let (s, c) = omega.sin_cos();
+        let (s2, c2) = (2.0 * omega).sin_cos();
+        let power = |a: f32, b: f32, d: f32| {
+            let re = a as f64 + b as f64 * c + d as f64 * c2;
+            let im = b as f64 * s + d as f64 * s2;
+            (re * re + im * im).max(1e-24)
+        };
+        (10.0 * (power(self.b0, self.b1, self.b2) / power(1.0, self.a1, self.a2)).log10()) as f32
+    }
+
     pub(crate) fn process(&mut self, input: f32, drive: f32) -> f32 {
         let driven_input = if drive > 1.0 {
             (input * drive).tanh() / drive.tanh()
@@ -106,5 +119,34 @@ impl BiquadFilter {
     pub(crate) fn set_sample_rate(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
         self.reset();
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn chart_matches_measured_impulse_response_for_every_mode() {
+        let rate = 48000.0;
+        for mode in [
+            FilterMode::LowPass,
+            FilterMode::HighPass,
+            FilterMode::BandPass,
+            FilterMode::Notch,
+        ] {
+            for hz in [150.0, 1400.0, 6700.0] {
+                let mut filter = BiquadFilter::new(rate);
+                filter.set_coefficients(mode, 1700.0, 0.4);
+                let (mut re, mut im) = (0.0, 0.0);
+                for n in 0..2048 {
+                    let y = filter.process(if n == 0 { 1.0 } else { 0.0 }, 1.0);
+                    let (s, c) = (std::f32::consts::TAU * hz * n as f32 / rate).sin_cos();
+                    re += y * c;
+                    im += y * s;
+                }
+                assert!((filter.magnitude_db(hz) - 20.0 * re.hypot(im).log10()).abs() < 0.002);
+            }
+        }
     }
 }

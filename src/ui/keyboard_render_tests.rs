@@ -6,8 +6,8 @@ fn keyboard_highlights_only_the_sounding_white_or_black_key() {
         note: Arc::new(AuditionNote::new()),
         dragging: false,
     };
-    let idle_white = vg::Color::from_rgb(218, 226, 237);
-    let idle_black = vg::Color::from_rgb(22, 29, 42);
+    let idle_white = vg::Color::from_rgb(246, 244, 255);
+    let idle_black = vg::Color::from_rgb(45, 36, 77);
     for (note, white, black) in [
         (NOTE_OFF, idle_white, idle_black),
         (60, vg::Color::from_rgb(129, 140, 248), idle_black),
@@ -28,10 +28,7 @@ fn keyboard_highlights_only_the_sounding_white_or_black_key() {
         let pixels = surface.peek_pixels().unwrap();
         assert_eq!(pixels.get_color((10, 40)), white);
         assert_eq!(pixels.get_color((20, 10)), black);
-        assert_eq!(
-            pixels.get_color((10, 50)),
-            vg::Color::from_rgb(100, 116, 139)
-        );
+        assert_eq!(pixels.get_color((10, 50)), vg::Color::from_rgb(95, 85, 123));
     }
 }
 
