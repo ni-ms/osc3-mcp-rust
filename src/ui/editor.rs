@@ -1,3 +1,4 @@
+use super::graph::Graph;
 use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
 use crate::parameter_access::emit_set;
@@ -30,181 +31,6 @@ impl Model for Data {}
 pub(crate) fn default_state() -> Arc<ViziaState> {
     ViziaState::new(|| (960, 640))
 }
-
-// Only property names this `vizia_style` revision actually parses are used here
-// (`gap`, `padding`, `corner-radius`, `border`, `font-weight`, `transition`,
-// `alignment`, …). Legacy names like `child-space`/`col-between`/`border-radius`
-// are silently dropped by the parser, so they're deliberately avoided — spacing
-// that must be reliable is set in Rust via `.gap()`/`.padding()` instead.
-const UI_STYLESHEET: &str = r#"
-    .root {
-        background-color: #0C111B;
-    }
-
-    /* ---- Header ---- */
-    .header {
-        height: 64px;
-        background-color: #101724;
-        border-width: 0px 0px 1px 0px;
-        border-color: #293346;
-        padding-left: 18px;
-        padding-right: 18px;
-        gap: 10px;
-        alignment: center;
-    }
-    .app-title {
-        color: #F8FAFC;
-        font-weight: 800;
-        font-size: 19px;
-    }
-    .app-subtitle {
-        color: #6366F1;
-        font-weight: 700;
-        font-size: 10px;
-    }
-    .app-version {
-        color: #94A3B8;
-        font-size: 10px;
-    }
-    .meter-stack {
-        gap: 4px;
-        alignment: center;
-        width: auto;
-    }
-    .meter-caption {
-        color: #94A3B8;
-        font-size: 9px;
-        font-weight: 700;
-    }
-
-    /* ---- Module cards ---- */
-    .module-card {
-        background-color: #151E2C;
-        border: 1px solid #293346;
-        corner-radius: 12px;
-        padding: 14px;
-        gap: 12px;
-    }
-    .module-head {
-        height: 18px;
-        gap: 8px;
-        alignment: center;
-    }
-    .module-title {
-        color: #F8FAFC;
-        font-size: 11px;
-        font-weight: 700;
-    }
-
-    .audition-panel {
-        background-color: #101724;
-        border-width: 1px 0px 0px 0px;
-        border-color: #293346;
-        padding: 12px 20px 16px 20px;
-        gap: 10px;
-        height: 132px;
-    }
-    .audition-heading { color: #CBD5E1; font-size: 11px; font-weight: 700; }
-    .audition-hint { color: #94A3B8; font-size: 10px; }
-
-    /* ---- Knobs ---- */
-    .knob-stack {
-        alignment: center;
-        gap: 4px;
-        width: auto;
-    }
-    .knob-label {
-        font-size: 10px;
-        font-weight: 700;
-        color: #94A3B8;
-        text-align: center;
-    }
-    .knob-value {
-        font-size: 10px;
-        color: #94A3B8;
-        text-align: center;
-        width: 60px;
-    }
-
-    /* ---- Octave stepper ---- */
-    .octave-counter {
-        background-color: #0F141F;
-        corner-radius: 6px;
-        border: 1px solid #344158;
-        overflow: hidden;
-        alignment: center;
-    }
-    button.counter-btn {
-        width: 24px;
-        height: 22px;
-        padding: 0px;
-        border-width: 0px;
-        background-color: transparent;
-        color: #94A3B8;
-        font-size: 14px;
-        alignment: center;
-        transition: background-color 120ms, color 120ms;
-    }
-    button.counter-btn:hover {
-        background-color: #1E293B;
-        color: #F8FAFC;
-    }
-    .counter-value {
-        width: 34px;
-        color: #818CF8;
-        font-weight: 700;
-        font-size: 11px;
-        text-align: center;
-    }
-
-    /* ---- Dropdowns ---- */
-    button.dropdown-trigger {
-        background-color: #1C2738;
-        border: 1px solid #344158;
-        corner-radius: 6px;
-        alignment: center;
-        transition: border-color 120ms;
-    }
-    button.dropdown-trigger:hover, button.dropdown-trigger:active {
-        background-color: #26344B;
-        border-color: #6366F1;
-    }
-
-    dropdown.synth-dropdown popup {
-        background-color: #1C2738;
-        border: 1px solid #344158;
-        corner-radius: 6px;
-        z-index: 100;
-        overflow: visible;
-        height: auto;
-    }
-    .dropdown-option label { color: #CBD5E1; }
-    .dropdown-option:hover label, .dropdown-option:active label { color: #F8FAFC; }
-
-    /* The popup body. vizia_plug's base theme sets a light `:root` color, so the
-       option labels MUST set their own colour explicitly or they render as dark
-       text on this dark panel. The hover rule below is class-scoped so it beats
-       the default `button:hover` (which only lightens the background). */
-    .dropdown-list {
-        background-color: #1C2738;
-        border: 1px solid #344158;
-        corner-radius: 6px;
-        padding: 4px;
-        gap: 2px;
-    }
-    button.dropdown-option {
-        background-color: transparent;
-        color: #CBD5E1;
-        corner-radius: 4px;
-        font-size: 10px;
-        alignment: center;
-        transition: background-color 120ms, color 120ms;
-    }
-    button.dropdown-option:hover, button.dropdown-option:active {
-        background-color: #6366F1;
-        color: #F8FAFC;
-    }
-"#;
 
 fn waveform_to_str(w: &Waveform) -> &'static str {
     match w {
@@ -283,14 +109,12 @@ fn enum_dropdown<T: Enum + PartialEq + Copy + Send + Sync + 'static>(
     .placement(Placement::Bottom);
 }
 
-/// One labelled knob with a live value readout beneath it. Generic over the
-/// parameter type, so the same cell drives `FloatParam` and `IntParam` knobs.
-/// `accent` is the CSS class that tints the knob (e.g. `"accent-cyan"`).
-fn knob_cell<P, FMap>(cx: &mut Context, label: &str, accent: &str, map: FMap)
-where
-    P: Param + 'static,
-    FMap: Fn(&Arc<SineParams>) -> &P + Copy + Send + Sync + 'static,
-{
+fn knob_cell(
+    cx: &mut Context,
+    label: &str,
+    accent: &str,
+    map: impl Fn(&Arc<SineParams>) -> &nice_plug::prelude::FloatParam + Copy + 'static,
+) {
     VStack::new(cx, |cx| {
         Label::new(cx, label).class("knob-label");
         ParamKnob::new(cx, Data::params, map)
@@ -299,7 +123,11 @@ where
         Label::new(
             cx,
             ParamWidgetBase::make_lens(Data::params, map, |p| {
-                p.normalized_value_to_string(p.modulated_normalized_value(), true)
+                if p.unit() == " s" {
+                    format!("{:.3} s", p.value())
+                } else {
+                    p.normalized_value_to_string(p.modulated_normalized_value(), true)
+                }
             }),
         )
         .class("knob-value");
@@ -316,6 +144,7 @@ fn slider_row<P: Param + 'static>(
     HStack::new(cx, |cx| {
         Label::new(cx, label).width(Pixels(76.0));
         super::slider::ParamSlider::new(cx, Data::params, map)
+            .width(Stretch(1.0))
             .height(Pixels(20.0))
             .color(accent);
         Label::new(
@@ -327,6 +156,7 @@ fn slider_row<P: Param + 'static>(
         .width(Pixels(72.0))
         .text_align(TextAlign::Right);
     })
+    .class("slider-row")
     .height(Pixels(22.0))
     .gap(Pixels(4.0))
     .alignment(Alignment::Center);
@@ -363,15 +193,16 @@ fn glass_oscillator(
                 osc.waveform.value().to_index(),
                 osc.phase.value(),
                 osc.gain.modulated_normalized_value(),
-                osc.detune.value(),
+                osc.frequency.value()
+                    * 2.0_f32.powf(osc.octave.value() as f32 + osc.detune.value() / 1200.0),
             )
         });
         Binding::new(cx, inputs, move |cx, inputs| {
-            let (wave, phase, gain, cents) = inputs.get(cx);
+            let (wave, phase, gain, hz) = inputs.get(cx);
             let paths = (0..9)
                 .map(|layer| {
-                    super::graph::Graph::curve(|x| {
-                        let cycles = x * 1.85 * 2.0_f32.powf(cents / 1200.0) + phase;
+                    Graph::curve(|x| {
+                        let cycles = x * (hz * 0.004).clamp(0.25, 12.0) + phase;
                         let sample = crate::dsp::oscillator::UnisonOscillator::generate_waveform(
                             Waveform::from_index(wave),
                             cycles * std::f32::consts::TAU,
@@ -380,7 +211,7 @@ fn glass_oscillator(
                     })
                 })
                 .collect();
-            super::graph::Graph::show(cx, paths, accent, 58.0);
+            Graph::show(cx, paths, accent, 58.0);
         });
         TabSwitcher::build(
             cx,
@@ -453,11 +284,17 @@ fn filter_panel(cx: &mut Context) {
                 let mut filter = crate::dsp::filter::BiquadFilter::new(rate);
                 filter.set_coefficients(FilterMode::from_index(mode), cutoff, resonance);
                 let top = 20000.0_f32.min(rate * 0.49);
-                let curve = super::graph::Graph::curve(|x| {
+                let curve = Graph::curve(|x| {
                     let db = filter.magnitude_db(20.0 * (top / 20.0).powf(x));
                     (18.0 - db.clamp(-42.0, 18.0)) / 60.0
                 });
-                super::graph::Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 58.0);
+                Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 58.0);
+                HStack::new(cx, |cx| {
+                    Label::new(cx, "20 Hz").class("axis-label");
+                    Element::new(cx).width(Stretch(1.0));
+                    Label::new(cx, format!("{:.1} kHz", top / 1000.0)).class("axis-label");
+                })
+                .height(Pixels(14.0));
             },
         );
         HStack::new(cx, |cx| {
@@ -504,7 +341,7 @@ fn envelope_panel(cx: &mut Context) {
                         let (a, d, s, r) = inputs.get(cx);
                         // Sustain has no fixed duration. Show a held note between decay and release.
                         let hold = (a + d + r) * 0.25;
-                        let curve = super::graph::Graph::curve(|x| {
+                        let curve = Graph::curve(|x| {
                             let t = x * (a + d + hold + r);
                             let level = if t < a {
                                 1.0 - (-5.0 * t / a).exp()
@@ -517,7 +354,7 @@ fn envelope_panel(cx: &mut Context) {
                             };
                             0.94 - 0.88 * level
                         });
-                        super::graph::Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 46.0);
+                        Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 46.0);
                     },
                 );
                 HStack::new(cx, |cx| {
@@ -550,8 +387,6 @@ pub(crate) fn create(
     editor_state: Arc<ViziaState>,
 ) -> Option<vizia_plug::ViziaEditor> {
     create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
-        cx.add_stylesheet(UI_STYLESHEET)
-            .expect("Failed to load styles");
         cx.add_stylesheet(super::knob::KNOB_CSS).ok();
         cx.add_stylesheet(super::meter::METER_CSS).ok();
         cx.add_stylesheet(super::tab_switcher::TABSWITCHER_THEME)
@@ -580,35 +415,42 @@ pub(crate) fn create(
         let audition_note = audition_note.clone();
 
         VStack::new(cx, move |cx| {
+            let main_tabs = vec![
+                TabDefinition::new("synth", "Synth"),
+                TabDefinition::new("ai", "AI Assist"),
+                TabDefinition::new("audio_copy", "Audio Copy"),
+            ];
+
+            super::tab_switcher::TabSwitcherData::new(main_tabs).build(cx);
             HStack::new(cx, move |cx| {
-                VStack::new(cx, |cx| {
-                    Label::new(cx, "TONEMORPH").class("app-title");
-                    Label::new(cx, "TRIPLE OSCILLATOR SYNTH").class("app-subtitle");
-                })
-                .gap(Pixels(2.0))
-                .width(Auto);
-
-                Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
-
+                Label::new(cx, "ToneMorph").class("app-title");
+                Element::new(cx).width(Stretch(1.0));
+                TabSwitcher::bar(cx);
+                Element::new(cx).width(Stretch(1.0));
                 VStack::new(cx, move |cx| {
                     Label::new(cx, "OUTPUT").class("meter-caption");
-                    Meter::new(cx, meter.clone());
+                    VStack::new(cx, |cx| {
+                        Meter::new(cx, meter.clone())
+                            .width(Pixels(100.0))
+                            .height(Pixels(8.0));
+                    })
+                    .width(Pixels(100.0))
+                    .height(Pixels(8.0))
+                    .background_color(Color::rgb(77, 65, 104))
+                    .corner_radius(Pixels(4.0));
                 })
                 .class("meter-stack");
 
-                Label::new(cx, concat!("v", env!("CARGO_PKG_VERSION"))).class("app-version");
-
                 settings::settings_button(cx);
             })
-            .class("header");
+            .class("header")
+            .height(Pixels(54.0))
+            .padding_left(Pixels(18.0))
+            .padding_right(Pixels(18.0))
+            .alignment(Alignment::Center)
+            .gap(Pixels(10.0));
 
-            let main_tabs = vec![
-                TabDefinition::new("synth", "Synth"),
-                TabDefinition::new("ai", "AI ASSIST"),
-                TabDefinition::new("audio_copy", "AUDIO COPY"),
-            ];
-
-            TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
+            TabSwitcher::content(cx, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
                     "synth" => {
                         oscillator_panel(cx);
@@ -628,9 +470,7 @@ pub(crate) fn create(
                 })
                 .gap(Pixels(8.0))
                 .padding(Pixels(10.0));
-            })
-            .width(Stretch(1.0))
-            .height(Stretch(1.0));
+            });
 
             VStack::new(cx, |cx| {
                 HStack::new(cx, |cx| {
@@ -641,10 +481,10 @@ pub(crate) fn create(
                 })
                 .height(Pixels(18.0))
                 .alignment(Alignment::Center);
-                super::keyboard::Keyboard::new(cx, audition_note.clone());
+                super::keyboard::Keyboard::new(cx, audition_note.clone()).height(Stretch(1.0));
             })
             .class("audition-panel")
-            .height(Pixels(84.0))
+            .height(Pixels(100.0))
             .padding(Pixels(12.0))
             .padding_left(Pixels(20.0))
             .padding_right(Pixels(20.0))
@@ -655,4 +495,49 @@ pub(crate) fn create(
         })
         .class("root");
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tab_switcher::TabSwitcherEvent;
+    use vizia_plug::vizia::{backend::BackendContext, events::EventManager};
+
+    #[test]
+    fn details_switch_independently_and_expose_filter_amount() {
+        let mut backend = BackendContext::new(Context::new());
+        let cx = backend.context();
+        cx.windows.insert(Entity::root(), Default::default());
+        Data {
+            params: Default::default(),
+            sample_rate: Arc::new(AtomicU32::new(48000_f32.to_bits())),
+        }
+        .build(cx);
+        oscillator_panel(cx);
+        let cards = EventContext::new(cx).get_entities_by_class("glass-card");
+        assert_eq!(cards.len(), 3);
+        filter_panel(cx);
+        envelope_panel(cx);
+        let count = |backend: &mut BackendContext, class: &str| {
+            EventContext::new(backend.context())
+                .get_entities_by_class(class)
+                .len()
+        };
+        assert_eq!(count(&mut backend, "slider-row"), 15);
+        assert_eq!(count(&mut backend, "knob-stack"), 7);
+        let select = |backend: &mut BackendContext, target, tab: &str| {
+            backend.send_event(
+                Event::new(TabSwitcherEvent::SetActiveTab(tab.to_owned())).target(target),
+            );
+            EventManager::new().flush_events(backend.context(), |_| {});
+        };
+        select(&mut backend, cards[1], "unison");
+        assert_eq!(count(&mut backend, "slider-row"), 14);
+        let cards = EventContext::new(backend.context()).get_entities_by_class("glass-card");
+        for card in cards {
+            select(&mut backend, card, "filter_env");
+        }
+        assert_eq!(count(&mut backend, "knob-stack"), 8);
+        assert_eq!(count(&mut backend, "slider-row"), 14);
+    }
 }

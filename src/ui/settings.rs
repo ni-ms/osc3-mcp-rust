@@ -16,15 +16,15 @@ pub const SETTINGS_CSS: &str = r#"
     .settings-gear {
         width: 30px;
         height: 30px;
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
         corner-radius: 6px;
-        color: #94A3B8;
+        color: #514664;
         font-size: 14px;
         alignment: center;
         transition: border-color 120ms, color 120ms;
     }
-    .settings-gear:hover { border-color: #6366F1; color: #F8FAFC; }
+    .settings-gear:hover { border-color: #6241b8; color: #261d40; }
 
     .settings-overlay {
         position-type: absolute;
@@ -32,21 +32,21 @@ pub const SETTINGS_CSS: &str = r#"
         height: 100%;
         left: 0px;
         top: 0px;
-        background-color: #05050BE6;
+        background-color: #28204766;
         alignment: center;
     }
     .settings-card {
         width: 620px;
-        background-color: #15151A;
-        border: 1px solid #2D2D34;
+        background-color: #f0edfc;
+        border: 1px solid #b6accf;
         corner-radius: 10px;
         padding: 18px;
         gap: 14px;
     }
     .settings-titlerow { height: 22px; gap: 8px; alignment: center; }
-    .settings-label { color: #F8FAFC; font-size: 13px; font-weight: 700; width: 1s; }
-    .settings-sublabel { color: #94A3B8; font-size: 10px; font-weight: 600; }
-    .settings-hint { color: #64748B; font-size: 9px; }
+    .settings-label { color: #261d40; font-size: 13px; font-weight: 700; width: 1s; }
+    .settings-sublabel { color: #514664; font-size: 10px; font-weight: 600; }
+    .settings-hint { color: #594f6d; font-size: 9px; }
 
     /* ---- Body: left rail + content ---- */
     .settings-body { height: 420px; gap: 18px; }
@@ -56,32 +56,32 @@ pub const SETTINGS_CSS: &str = r#"
         background-color: transparent;
         border: 1px solid transparent;
         corner-radius: 6px;
-        color: #94A3B8;
+        color: #514664;
         font-size: 12px;
         font-weight: 600;
         padding-left: 12px;
         alignment: left;
         transition: background-color 120ms, color 120ms;
     }
-    .nav-item:hover { background-color: #1C1C22; color: #F8FAFC; }
+    .nav-item:hover { background-color: #e1dcf4; color: #261d40; }
     .nav-item.active {
-        background-color: #1C1C22;
-        border-color: #6366F1;
-        color: #F8FAFC;
+        background-color: #e1dcf4;
+        border-color: #6241b8;
+        color: #261d40;
     }
     .settings-content { width: 1s; gap: 10px; }
-    .section-title { color: #F8FAFC; font-size: 13px; font-weight: 700; }
+    .section-title { color: #261d40; font-size: 13px; font-weight: 700; }
 
     .settings-input {
-        background-color: #0F1115;
-        border: 1px solid #2D2D34;
+        background-color: #faf8ff;
+        border: 1px solid #b6accf;
         corner-radius: 4px;
-        color: #F8FAFC;
+        color: #261d40;
         font-size: 11px;
         height: 28px;
         padding-left: 8px;
     }
-    .settings-input:focus-visible { border-color: #6366F1; }
+    .settings-input:focus-visible { border-color: #6241b8; }
 
     /* ---- Provider radio ---- */
     button.radio-row {
@@ -90,14 +90,14 @@ pub const SETTINGS_CSS: &str = r#"
         alignment: left;
         padding-left: 12px;
         padding-right: 12px;
-        background-color: #0F1115;
-        border: 1px solid #2D2D34;
+        background-color: #faf8ff;
+        border: 1px solid #b6accf;
         corner-radius: 6px;
         width: 1s;
         transition: border-color 120ms;
     }
-    button.radio-row:hover { border-color: #6366F1; background-color: #171826; }
-    button.radio-row.selected { border-color: #6366F1; background-color: #171826; }
+    button.radio-row:hover { border-color: #6241b8; background-color: #dcd1f6; }
+    button.radio-row.selected { border-color: #6241b8; background-color: #dcd1f6; }
     .radio-dot {
         width: 14px;
         height: 14px;
@@ -105,59 +105,59 @@ pub const SETTINGS_CSS: &str = r#"
         border: 2px solid #475569;
         background-color: transparent;
     }
-    .radio-dot.on { border-color: #6366F1; background-color: #6366F1; }
-    .radio-title { color: #F8FAFC; font-size: 11px; font-weight: 700; }
-    .radio-sub { color: #64748B; font-size: 9px; }
+    .radio-dot.on { border-color: #6241b8; background-color: #6241b8; }
+    .radio-title { color: #261d40; font-size: 11px; font-weight: 700; }
+    .radio-sub { color: #594f6d; font-size: 9px; }
 
     /* ---- Model quick-pick chips ---- */
     .settings-models { gap: 6px; height: 26px; }
     .model-btn {
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
         corner-radius: 4px;
-        color: #94A3B8;
+        color: #514664;
         font-size: 10px;
         padding-left: 10px;
         padding-right: 10px;
         alignment: center;
     }
-    .model-btn:hover { border-color: #6366F1; }
-    .model-btn.selected { background-color: #6366F1; color: #F8FAFC; }
+    .model-btn:hover { border-color: #6241b8; }
+    .model-btn.selected { background-color: #6241b8; color: #ffffff; }
 
     /* ---- About ---- */
-    .about-name { color: #F8FAFC; font-size: 18px; font-weight: 800; }
-    .about-tag { color: #6366F1; font-size: 10px; font-weight: 700; }
+    .about-name { color: #261d40; font-size: 18px; font-weight: 800; }
+    .about-tag { color: #6241b8; font-size: 10px; font-weight: 700; }
     .about-row { gap: 6px; alignment: left; height: 16px; }
-    .about-key { color: #64748B; font-size: 10px; font-weight: 700; width: 70px; }
-    .about-val { color: #CBD5E1; font-size: 10px; }
-    .about-body { color: #94A3B8; font-size: 10px; line-height: 1.5; }
+    .about-key { color: #594f6d; font-size: 10px; font-weight: 700; width: 70px; }
+    .about-val { color: #362953; font-size: 10px; }
+    .about-body { color: #514664; font-size: 10px; line-height: 1.5; }
 
     .placeholder {
-        color: #64748B;
+        color: #594f6d;
         font-size: 11px;
         line-height: 1.5;
     }
 
     .settings-done {
         height: 28px;
-        background-color: #6366F1;
+        background-color: #6241b8;
         corner-radius: 4px;
-        color: #F8FAFC;
+        color: #ffffff;
         font-size: 11px;
         padding-left: 14px;
         padding-right: 14px;
         alignment: center;
     }
-    .settings-done:hover { background-color: #818CF8; }
+    .settings-done:hover { background-color: #5232a4; }
     .settings-close {
         width: 24px;
         height: 22px;
         background-color: transparent;
-        color: #94A3B8;
+        color: #514664;
         font-size: 13px;
         alignment: center;
     }
-    .settings-close:hover { color: #F8FAFC; }
+    .settings-close:hover { color: #261d40; }
 "#;
 
 /// Which left-rail section is showing.

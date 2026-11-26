@@ -87,3 +87,69 @@ impl View for ParamSlider {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SineParams;
+    use std::sync::Arc;
+    use vizia_plug::vizia::{backend::BackendContext, events::EventManager};
+    use vizia_plug::widgets::RawParamEvent;
+
+    #[derive(Lens)]
+    struct Recorder {
+        params: Arc<SineParams>,
+        gesture: Vec<&'static str>,
+    }
+
+    impl Model for Recorder {
+        fn event(&mut self, _: &mut EventContext, event: &mut Event) {
+            event.map(|e, _| {
+                let (kind, ptr) = match *e {
+                    RawParamEvent::BeginSetParameter(p) => ("begin", p),
+                    RawParamEvent::SetParameterNormalized(p, _) => ("value", p),
+                    RawParamEvent::EndSetParameter(p) => ("end", p),
+                    RawParamEvent::ParametersChanged => return,
+                };
+                assert_eq!(ptr, self.params.osc2.phase.as_ptr());
+                self.gesture.push(kind);
+            });
+        }
+    }
+
+    #[test]
+    fn drag_brackets_only_its_parameter_and_closes_on_focus_loss() {
+        let mut backend = BackendContext::new(Context::new());
+        let cx = backend.context();
+        cx.windows.insert(Entity::root(), Default::default());
+        Recorder {
+            params: Default::default(),
+            gesture: vec![],
+        }
+        .build(cx);
+        let mut slider = ParamSlider {
+            parameter: ParamWidgetBase::new(cx, Recorder::params, |p| &p.osc2.phase),
+            dragging: false,
+        };
+        use WindowEvent::*;
+        let left = MouseButton::Left;
+        for e in [
+            MouseMove(10., 0.),
+            MouseUp(left),
+            MouseDown(left),
+            MouseDown(left),
+            MouseMove(20., 0.),
+            WindowFocused(false),
+            MouseUp(left),
+            MouseDown(left),
+            MouseUp(left),
+        ] {
+            slider.event(&mut EventContext::new(cx), &mut Event::new(e));
+        }
+        EventManager::new().flush_events(cx, |_| {});
+        assert_eq!(
+            Recorder::gesture.get(cx),
+            ["begin", "value", "value", "end", "begin", "value", "end"]
+        );
+    }
+}

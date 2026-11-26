@@ -110,39 +110,49 @@ impl TabSwitcher {
         TabSwitcherData::new(tabs).build(cx);
 
         VStack::new(cx, |cx| {
-            HStack::new(cx, |cx| {
-                Binding::new(cx, TabSwitcherData::active_tab_id, |cx, active_lens| {
-                    let active_id = active_lens.get(cx).clone();
-                    Binding::new(cx, TabSwitcherData::tabs, move |cx, tabs_lens| {
-                        let tabs_vec = tabs_lens.get(cx).clone();
-
-                        HStack::new(cx, |cx| {
-                            for tab in tabs_vec.iter() {
-                                let is_active = tab.id == active_id;
-                                Self::tab_button(cx, tab.clone(), is_active);
-                            }
-                        })
-                        .class("tabbar-inner");
-                    });
-                });
-            })
-            .height(Pixels(36.0))
-            .class("tabbar");
-
-            Binding::new(
-                cx,
-                TabSwitcherData::active_tab_id,
-                move |cx, active_tab_id| {
-                    let data = cx.data::<TabSwitcherData>().unwrap();
-                    let active_index = data.get_active_tab_index();
-                    let active_id = active_tab_id.get(cx);
-                    VStack::new(cx, |cx| {
-                        content_builder(cx, &active_id, active_index);
-                    })
-                    .class("tabcontent");
-                },
-            );
+            Self::bar(cx);
+            Self::content(cx, content_builder);
         })
+    }
+
+    pub(super) fn bar(cx: &mut Context) {
+        HStack::new(cx, |cx| {
+            Binding::new(cx, TabSwitcherData::active_tab_id, |cx, active_lens| {
+                let active_id = active_lens.get(cx).clone();
+                Binding::new(cx, TabSwitcherData::tabs, move |cx, tabs_lens| {
+                    let tabs_vec = tabs_lens.get(cx).clone();
+
+                    HStack::new(cx, |cx| {
+                        for tab in tabs_vec.iter() {
+                            let is_active = tab.id == active_id;
+                            Self::tab_button(cx, tab.clone(), is_active);
+                        }
+                    })
+                    .class("tabbar-inner");
+                });
+            });
+        })
+        .height(Pixels(36.0))
+        .class("tabbar");
+    }
+
+    pub(super) fn content(
+        cx: &mut Context,
+        content_builder: impl Fn(&mut Context, &str, usize) + 'static,
+    ) {
+        Binding::new(
+            cx,
+            TabSwitcherData::active_tab_id,
+            move |cx, active_tab_id| {
+                let data = cx.data::<TabSwitcherData>().unwrap();
+                let active_index = data.get_active_tab_index();
+                let active_id = active_tab_id.get(cx);
+                VStack::new(cx, |cx| {
+                    content_builder(cx, &active_id, active_index);
+                })
+                .class("tabcontent");
+            },
+        );
     }
 
     fn tab_button(cx: &mut Context, tab: TabDefinition, is_active: bool) -> Handle<'_, impl View> {

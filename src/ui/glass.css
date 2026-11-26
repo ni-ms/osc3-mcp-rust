@@ -21,3 +21,31 @@
 .glass-card .tabbar { background-color: transparent; border-width: 0px; }
 .glass-card .dropdown-list { background-color: #efedfc; }
 .glass-card .dropdown-option:hover { background-color: #d4cafa; }
+
+.app-title { color: #241747; font-size: 25px; font-weight: 800; width: auto; }
+.header .tabbar {
+    width: 376px;
+    background-color: rgba(250,248,255,0.65);
+    border: 1px solid white;
+    corner-radius: 16px;
+    padding: 4px;
+}
+.header button.tab { color: #332653; corner-radius: 12px; }
+.header button.tab.active { background-color: #6945be; color: white; }
+.header button.tab:hover { background-color: #ddd3f5; color: #241747; }
+.meter-stack { width: auto; alignment: center; gap: 3px; }
+.meter-caption, .audition-hint { color: #554768; font-size: 10px; }
+.audition-panel { background-color: rgba(245,244,255,0.56); border: 1px solid white; corner-radius: 12px; }
+.audition-heading { color: #35264d; font-weight: 700; font-size: 11px; }
+.knob-stack { alignment: center; width: auto; gap: 2px; }
+.glass-card .knob-label, .glass-card .knob-value { color: #40334f; font-size: 10px; text-align: center; width: 72px; }
+.knob-label { font-weight: 700; }
+dropdown.synth-dropdown popup { height: auto; z-index: 100; background-color: #f2edfc; border: 1px solid white; corner-radius: 6px; }
+.dropdown-list { padding: 4px; gap: 2px; background-color: #f2edfc; corner-radius: 6px; }
+button.dropdown-option { background-color: transparent; border-width: 0px; alignment: center; }
+button.dropdown-option label { color: #332653; }
+button.dropdown-option:hover { background-color: #d7cdf3; }
+.chat-root, .ac-root, .settings-card { border: 1px solid white; corner-radius: 14px; }
+.chat-root, .ac-root { background-color: rgba(248,245,255,0.64); }
+
+.glass-card .axis-label { font-size: 10px; color: #56476f; }

@@ -3,11 +3,17 @@ use vizia_plug::vizia::{prelude::*, vg};
 /// Paths use a fixed design space so resizing or meter repaints only replay them.
 pub(super) struct Graph {
     paths: Vec<vg::Path>,
+    area: Option<vg::Path>,
 }
 
 impl Graph {
     pub(super) fn show(cx: &mut Context, paths: Vec<vg::Path>, accent: Color, height: f32) {
-        Self { paths }
+        let area = paths.last().filter(|_| paths.len() == 1).map(|line| {
+            let mut area = vg::PathBuilder::new_path(line);
+            area.line_to((320.0, 100.0)).line_to((0.0, 100.0)).close();
+            area.detach()
+        });
+        Self { paths, area }
             .build(cx, |_| {})
             .color(accent)
             .height(Pixels(height));
@@ -34,6 +40,12 @@ impl View for Graph {
         canvas.save();
         canvas.translate((b.x, b.y));
         canvas.scale((b.w / 320.0, b.h / 100.0));
+        if let Some(area) = &self.area {
+            paint.set_style(vg::PaintStyle::Fill);
+            paint.set_color(vg::Color::from_argb(36, accent.r(), accent.g(), accent.b()));
+            canvas.draw_path(area, &paint);
+            paint.set_style(vg::PaintStyle::Stroke);
+        }
         for (i, path) in self.paths.iter().enumerate() {
             let alpha = if i + 1 == self.paths.len() {
                 240

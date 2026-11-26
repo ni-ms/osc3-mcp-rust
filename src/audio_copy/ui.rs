@@ -26,11 +26,11 @@ pub const AUDIO_COPY_STYLES: &str = r#"
     .ac-root {
         padding: 12px;
         gap: 10px;
-        background-color: #0A0A0C;
+        background-color: #eeeafa;
     }
     .ac-header { height: 26px; gap: 8px; alignment: center; }
     .ac-title {
-        color: #F8FAFC;
+        color: #261d40;
         font-size: 12px;
         font-weight: 700;
         width: 1s;
@@ -44,36 +44,36 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         alignment: center;
     }
     .ac-btn {
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
-        color: #CBD5E1;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
+        color: #362953;
     }
-    .ac-btn:hover { border-color: #6366F1; }
+    .ac-btn:hover { border-color: #6241b8; }
     .ac-btn-primary {
-        background-color: #6366F1;
-        color: #F8FAFC;
+        background-color: #6241b8;
+        color: #ffffff;
     }
-    .ac-btn-primary:hover { background-color: #818CF8; }
+    .ac-btn-primary:hover { background-color: #5232a4; }
     .ac-engine {
         height: 26px;
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
         corner-radius: 4px;
-        color: #94A3B8;
+        color: #514664;
         font-size: 10px;
         padding-left: 10px;
         padding-right: 10px;
         alignment: center;
     }
-    .ac-engine.selected { background-color: #6366F1; color: #F8FAFC; }
+    .ac-engine.selected { background-color: #6241b8; color: #ffffff; }
     .ac-row { gap: 6px; height: 26px; alignment: center; }
-    .ac-caption { color: #64748B; font-size: 10px; font-weight: 700; }
-    .ac-info { color: #94A3B8; font-size: 10px; height: 14px; }
-    .ac-status { color: #A5B4FC; font-size: 10px; height: 14px; }
+    .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
+    .ac-info { color: #514664; font-size: 10px; height: 14px; }
+    .ac-status { color: #534083; font-size: 10px; height: 14px; }
     .ac-list {
         height: 1s;
-        background-color: #121216;
-        border: 1px solid #2D2D34;
+        background-color: #faf8ff;
+        border: 1px solid #b6accf;
         corner-radius: 6px;
         padding: 6px;
     }
@@ -84,7 +84,7 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         padding-left: 4px;
         padding-right: 4px;
     }
-    .ac-stemlabel { color: #E5E7EB; font-size: 11px; width: 1s; }
+    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; }
     .ac-smallbtn, .ac-smallbtn-primary {
         height: 22px;
         corner-radius: 4px;
@@ -94,16 +94,16 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         alignment: center;
     }
     .ac-smallbtn {
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
-        color: #CBD5E1;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
+        color: #362953;
     }
-    .ac-smallbtn:hover { border-color: #6366F1; }
+    .ac-smallbtn:hover { border-color: #6241b8; }
     .ac-smallbtn-primary {
-        background-color: #6366F1;
-        color: #F8FAFC;
+        background-color: #6241b8;
+        color: #ffffff;
     }
-    .ac-smallbtn-primary:hover { background-color: #818CF8; }
+    .ac-smallbtn-primary:hover { background-color: #5232a4; }
 "#;
 
 pub enum AudioCopyEvent {
