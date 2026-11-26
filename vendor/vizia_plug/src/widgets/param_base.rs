@@ -135,8 +135,6 @@ impl ParamWidgetBase {
         FMap: Fn(&Params) -> &P + Copy + 'static,
         F: FnOnce(&mut Context, ParamWidgetData<L, Params, P, FMap>) -> R,
     {
-        // We'll provide the raw `&P` to the callbacks to make creating parameter widgets more
-        // convenient.
         // SAFETY: This &P won't outlive this function, and in the context of Nice-plug &P will
         //         outlive the editor
         let param: &P = unsafe {
@@ -145,8 +143,6 @@ impl ParamWidgetBase {
                 .get(cx)
         };
 
-        // The widget can use this to access data parameter data and to create lenses for working
-        // with the parameter's values
         let param_data = ParamWidgetData {
             param,
             params,
@@ -206,12 +202,8 @@ impl ParamWidgetBase {
     /// be called at the end of the gesture.
     pub fn set_normalized_value(&self, cx: &mut EventContext, normalized_value: f32) {
         // This snaps to the nearest plain value if the parameter is stepped in some way.
-        // TODO: As an optimization, we could add a `const CONTINUOUS: bool` to the parameter to
-        //       avoid this normalized->plain->normalized conversion for parameters that don't need
-        //       it
         let plain_value = unsafe { self.param_ptr.preview_plain(normalized_value) };
 
-        // For the aforementioned snapping
         let normalized_plain_value = unsafe { self.param_ptr.preview_normalized(plain_value) };
         cx.emit(RawParamEvent::SetParameterNormalized(
             self.param_ptr,

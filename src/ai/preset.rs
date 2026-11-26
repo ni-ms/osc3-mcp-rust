@@ -220,8 +220,6 @@ preset_adapter! {
     filter_release: FilterRelease => float,
 }
 
-// --- Disk storage -----------------------------------------------------------
-
 /// `<config-dir>/TripleOscSynth`, falling back to `./TripleOscSynth` if the OS
 /// config dir is unavailable.
 pub fn app_dir() -> PathBuf {

@@ -47,8 +47,6 @@ pub(crate) struct ParamModel {
 
 impl Model for ParamModel {
     fn event(&mut self, _cx: &mut EventContext, event: &mut Event) {
-        // `ParamEvent` gets downcast into `NormalizedParamEvent` by the `Message`
-        // implementation below
         event.map(|param_event, _| match *param_event {
             RawParamEvent::BeginSetParameter(p) => unsafe {
                 self.context.raw_begin_set_parameter(p)
@@ -81,8 +79,6 @@ impl<P: Param> From<ParamEvent<'_, P>> for RawParamEvent {
 impl<P: Param> ParamEvent<'_, P> {
     /// Convert this event into a type erased version of itself that can be emitted through
     /// [`EventContext::emit()`][EventContext::emit()].
-    ///
-    /// TODO: Think of a better, clearer term for this
     pub fn upcast(self) -> RawParamEvent {
         self.into()
     }

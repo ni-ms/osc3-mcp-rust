@@ -307,7 +307,6 @@ pub fn chat_panel(cx: &mut Context) {
                 .width(Stretch(1.0))
                 .on_edit(|cx, text| cx.emit(ChatEvent::EditInput(text)))
                 .on_submit(|cx, _, _| cx.emit(ChatEvent::Send));
-            // While a request is in flight the button becomes a Stop control.
             Binding::new(cx, ChatState::sending, |cx, sending| {
                 if sending.get(cx) {
                     Button::new(cx, |cx| Label::new(cx, "Stop"))

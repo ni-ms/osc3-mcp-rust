@@ -366,7 +366,6 @@ impl Model for AudioCopyState {
 /// Disposable tab content binds stable editor-owned state.
 pub fn audio_copy_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
-        // Header: title, upload, stop-playback.
         HStack::new(cx, |cx| {
             Label::new(cx, "AUDIO COPY").class("ac-title");
             Button::new(cx, |cx| Label::new(cx, "Upload clip"))
@@ -380,7 +379,6 @@ pub fn audio_copy_panel(cx: &mut Context) {
 
         Label::new(cx, AudioCopyState::clip_info).class("ac-info");
 
-        // Engine toggle + Separate.
         HStack::new(cx, |cx| {
             Label::new(cx, "ENGINE").class("ac-caption");
             Button::new(cx, |cx| Label::new(cx, "DSP"))
@@ -398,7 +396,6 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 .on_press(|cx| cx.emit(AudioCopyEvent::Separate))
                 .class("ac-btn-primary");
 
-            // While busy, offer a cancel.
             Binding::new(cx, AudioCopyState::busy, |cx, busy| {
                 if busy.get(cx) {
                     Button::new(cx, |cx| Label::new(cx, "Cancel"))
@@ -411,7 +408,6 @@ pub fn audio_copy_panel(cx: &mut Context) {
 
         Label::new(cx, AudioCopyState::status).class("ac-status");
 
-        // Stems list.
         ScrollView::new(cx, |cx| {
             // Vizia's List rebuilds by length. Also rebuild on source changes,
             // so same-length replacement lists never retain old row callbacks.

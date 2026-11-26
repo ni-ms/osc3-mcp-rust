@@ -8,7 +8,6 @@ use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
 use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 
-// --- MODERN COLOR PALETTE ---
 struct ColorPalette;
 impl ColorPalette {
     pub const OSC1_ACCENT: Color = Color::rgb(56, 189, 248); // Cyan
@@ -38,8 +37,6 @@ pub(crate) fn default_state() -> Arc<ViziaState> {
     ViziaState::new(|| (780, 820))
 }
 
-// --- MODERN STYLESHEET ---
-//
 // Only property names this `vizia_style` revision actually parses are used here
 // (`gap`, `padding`, `corner-radius`, `border`, `font-weight`, `transition`,
 // `alignment`, …). Legacy names like `child-space`/`col-between`/`border-radius`
@@ -215,7 +212,6 @@ const UI_STYLESHEET: &str = r#"
     }
 "#;
 
-// --- LOGIC HELPERS ---
 fn adjust_octave(
     cx: &mut EventContext,
     params_arc: &Arc<SineParams>,
@@ -245,8 +241,6 @@ fn filter_mode_to_str(mode: &FilterMode) -> &'static str {
         FilterMode::Notch => "Notch",
     }
 }
-
-// --- CUSTOM WIDGETS ---
 
 pub fn octave_counter<L>(
     cx: &mut Context,
@@ -447,8 +441,6 @@ where
         ParamKnob::new(cx, params, map)
             .size(Pixels(44.0))
             .class(accent);
-        // Live, formatted value (e.g. "440 Hz", "-6.0 dB") — updates reactively
-        // through a parameter lens, so host automation moves the text too.
         Label::new(
             cx,
             ParamWidgetBase::make_lens(params, map, |p| {
@@ -549,7 +541,6 @@ pub(crate) fn create(
     editor_state: Arc<ViziaState>,
 ) -> Option<vizia_plug::ViziaEditor> {
     create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
-        // Register every stylesheet once here rather than per-widget-construction.
         cx.add_stylesheet(UI_STYLESHEET)
             .expect("Failed to load styles");
         cx.add_stylesheet(super::knob::KNOB_CSS).ok();
@@ -577,7 +568,6 @@ pub(crate) fn create(
         let audition_note = audition_note.clone();
 
         VStack::new(cx, move |cx| {
-            // Header: title block, flexible spacer, live output meter, version.
             HStack::new(cx, move |cx| {
                 VStack::new(cx, |cx| {
                     Label::new(cx, "TONEMORPH").class("app-title");
@@ -586,7 +576,6 @@ pub(crate) fn create(
                 .gap(Pixels(2.0))
                 .width(Auto);
 
-                // Flexible spacer pushes the meter/version to the right edge.
                 Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
 
                 VStack::new(cx, move |cx| {
@@ -597,7 +586,6 @@ pub(crate) fn create(
 
                 Label::new(cx, concat!("v", env!("CARGO_PKG_VERSION"))).class("app-version");
 
-                // Global settings gear (OpenRouter key / model).
                 settings::settings_button(cx);
             })
             .class("header");
@@ -750,7 +738,6 @@ pub(crate) fn create(
             .padding_bottom(Pixels(16.0))
             .gap(Pixels(10.0));
 
-            // Modal settings overlay; floats above the tabs while open.
             settings::settings_overlay(cx);
         })
         .class("root");

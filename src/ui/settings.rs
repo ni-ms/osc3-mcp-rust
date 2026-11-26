@@ -346,7 +346,6 @@ fn ai_section(cx: &mut Context) {
     .gap(Pixels(10.0))
     .height(Auto);
 
-    // Provider-specific fields swap in place.
     Binding::new(cx, SettingsState::provider, |cx, provider| {
         match provider.get(cx) {
             AiProvider::OpenRouter => {
@@ -495,7 +494,6 @@ pub fn settings_overlay(cx: &mut Context) {
                 .class("settings-titlerow");
 
                 HStack::new(cx, |cx| {
-                    // Left rail.
                     VStack::new(cx, |cx| {
                         nav_item(cx, "AI", SettingsSection::Ai);
                         nav_item(cx, "Color Scheme", SettingsSection::Colors);
@@ -503,7 +501,6 @@ pub fn settings_overlay(cx: &mut Context) {
                     })
                     .class("settings-rail");
 
-                    // Content swaps with the active section.
                     VStack::new(cx, |cx| {
                         Binding::new(cx, SettingsState::section, |cx, section| {
                             match section.get(cx) {

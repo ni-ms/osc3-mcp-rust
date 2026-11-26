@@ -105,14 +105,12 @@ impl Meter {
             return;
         }
 
-        // Linear peak -> dB -> normalized [0, 1] across the meter's dB window.
         let peak = self.peak.load().max(0.0);
         let db = 20.0 * peak.max(1e-6).log10();
         let norm = ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
 
         let radius = bounds.h * 0.5;
 
-        // Inset the fill slightly so it sits inside the CSS border.
         let pad = 1.0;
         let track_w = bounds.w - pad * 2.0;
         let fill_w = (track_w * norm).max(0.0);
@@ -121,7 +119,6 @@ impl Meter {
             return;
         }
 
-        // Zone colour: green up to -12 dB, amber to -3 dB, red above.
         let color = if db >= -3.0 {
             vg::Color::from_argb(255, 244, 63, 94) // rose/red
         } else if db >= -12.0 {

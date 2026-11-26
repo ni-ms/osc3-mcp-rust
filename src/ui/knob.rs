@@ -203,7 +203,6 @@ fn paint_knob(
 
     let value_sweep = ARC_SWEEP * value.clamp(0.0, 1.0);
 
-    // Hover glow — a soft accent ring drawn behind everything.
     if hovered {
         let mut glow = vg::Paint::default();
         glow.set_anti_alias(true);
@@ -215,7 +214,6 @@ fn paint_knob(
         canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &glow);
     }
 
-    // Background track arc (full sweep, dim).
     let mut track_paint = vg::Paint::default();
     track_paint.set_anti_alias(true);
     track_paint.set_style(vg::PaintStyle::Stroke);
@@ -225,7 +223,6 @@ fn paint_knob(
     track_paint.set_alpha_f(opacity);
     canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &track_paint);
 
-    // Active value arc (accent).
     if value_sweep > 0.0 {
         let mut value_paint = vg::Paint::default();
         value_paint.set_anti_alias(true);
@@ -237,7 +234,6 @@ fn paint_knob(
         canvas.draw_arc(oval, ARC_START, value_sweep, false, &value_paint);
     }
 
-    // Recessed knob body.
     let body_radius = radius - stroke * 0.95;
     if body_radius > 0.0 {
         let mut body = vg::Paint::default();
@@ -247,7 +243,6 @@ fn paint_knob(
         body.set_alpha_f(opacity);
         canvas.draw_circle((cx0, cy0), body_radius, &body);
 
-        // Thin rim to lift the body off the background.
         let mut rim = vg::Paint::default();
         rim.set_anti_alias(true);
         rim.set_style(vg::PaintStyle::Stroke);
@@ -256,7 +251,6 @@ fn paint_knob(
         rim.set_alpha_f(opacity);
         canvas.draw_circle((cx0, cy0), body_radius, &rim);
 
-        // Indicator line pointing to the current value.
         let angle = (ARC_START + value_sweep).to_radians();
         let (sin, cos) = angle.sin_cos();
         let r_inner = body_radius * 0.30;

@@ -4,6 +4,16 @@
 **Reviewed:** October 7, 2026  
 **Objective:** Simplify implementation and ownership while preserving synthesis, host compatibility, AI assistance, Audio Copy, and existing saved data.
 
+## Status after the Nice-plug migration
+
+The numbered phases and checkboxes below record the October review. The current
+tree already uses Nice-plug, typed control-side parameter access, cancellable job
+tickets, and bounded playback queues with callback-safe buffer retirement.
+Independent compatibility fixtures and allocation guards are in place. See
+[verification history](../TESTING.md) for the earlier 144-test baseline. The migrated workspace passes 188 tests. The remaining
+cleanup here concerns editor construction, shared AI rounds and Audio Copy model
+ownership. Reassess other historical items against current code before scheduling.
+
 ## 1. Recommendation
 
 Keep the current package and its main feature boundaries. Concentrate the refactor on repeated parameter mappings, asynchronous job ownership, duplicated AI transport, and repeated UI construction.

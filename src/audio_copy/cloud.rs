@@ -168,7 +168,6 @@ fn encode_wav_mono(samples: &[f32], in_sr: u32, out_sr: u32) -> Vec<u8> {
     let in_sr = in_sr.max(1);
     let out_sr = out_sr.max(1);
 
-    // Resample to out_sr.
     let resampled: Vec<f32> = if in_sr == out_sr {
         samples.to_vec()
     } else {

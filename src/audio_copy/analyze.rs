@@ -79,14 +79,12 @@ pub fn match_local_snapshot(
     p.gain3 = 0.2;
     p.unison_voices3 = 1;
 
-    // Filter: low-pass at the centroid (brightness), gentle resonance.
     p.filter_mode = "lowpass".to_string();
     p.filter_cutoff = a.centroid.clamp(80.0, 18_000.0);
     p.filter_resonance = 0.12;
     p.filter_drive = 1.0;
     p.filter_env_amount = 0.0;
 
-    // Amplitude envelope from the analysis.
     p.attack = a.attack;
     p.decay = a.decay;
     p.sustain = a.sustain;
