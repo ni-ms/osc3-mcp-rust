@@ -38,6 +38,34 @@ fn compatible_settings(
 /// leaving a working editor attached to a silent dummy backend. Probe supported
 /// stereo configurations before starting the host; explicit CLI choices win.
 fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
+    configure_with(args, |include_default| {
+        let host = cpal::default_host();
+        let default = include_default
+            .then(|| host.default_output_device())
+            .flatten();
+        let devices = host.output_devices().map_err(|e| e.to_string())?;
+        Ok(default.into_iter().chain(devices))
+    })
+}
+
+trait OutputDevice {
+    fn name(&self) -> Option<String>;
+    fn configs(&self) -> Option<impl Iterator<Item = cpal::SupportedStreamConfigRange>>;
+}
+
+impl OutputDevice for cpal::Device {
+    fn name(&self) -> Option<String> {
+        self.description().ok().map(|d| d.name().to_owned())
+    }
+    fn configs(&self) -> Option<impl Iterator<Item = cpal::SupportedStreamConfigRange>> {
+        self.supported_output_configs().ok()
+    }
+}
+
+fn configure_with<D: OutputDevice, I: IntoIterator<Item = D>>(
+    args: &mut Vec<String>,
+    devices: impl FnOnce(bool) -> Result<I, String>,
+) -> Result<(), String> {
     let backend = option(args, "--backend", "-b").map(str::to_owned);
     if args
         .iter()
@@ -64,22 +92,14 @@ fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
     };
     let requested_rate = parse("--sample-rate", "-r")?;
     let requested_buffer = parse("--period-size", "-p")?;
-    let host = cpal::default_host();
-    let mut devices = Vec::new();
-    if requested_device.is_none()
-        && let Some(device) = host.default_output_device()
-    {
-        devices.push(device);
-    }
-    devices.extend(host.output_devices().map_err(|error| error.to_string())?);
-    for device in devices {
-        let Ok(name) = device.description().map(|d| d.name().to_owned()) else {
+    for device in devices(requested_device.is_none())? {
+        let Some(name) = device.name() else {
             continue;
         };
         if requested_device.is_some_and(|requested| requested != name) {
             continue;
         }
-        let Ok(configs) = device.supported_output_configs() else {
+        let Some(configs) = device.configs() else {
             continue;
         };
         for config in configs {
@@ -163,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_long_short_and_equals_options() {
+    fn option_parser_reads_long_short_and_inline_values() {
         let args = vec![
             "synth".into(),
             "--sample-rate=44100".into(),
@@ -176,3 +196,7 @@ mod tests {
         assert_eq!(option(&args, "--output-device", ""), Some("Speakers"));
     }
 }
+
+#[cfg(test)]
+#[path = "startup_tests.rs"]
+mod startup_tests;

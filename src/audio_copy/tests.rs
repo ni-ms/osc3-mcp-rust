@@ -26,7 +26,7 @@ fn clip(samples: Vec<f32>) -> Clip {
     }
 }
 // Independent WAV fixture writer: does not use the encoder under test.
-fn wav(samples: &[i16], channels: u16, sr: u32) -> Vec<u8> {
+pub(super) fn wav(samples: &[i16], channels: u16, sr: u32) -> Vec<u8> {
     let data_len = samples.len() as u32 * 2;
     let mut out = b"RIFF".to_vec();
     out.extend((36 + data_len).to_le_bytes());
@@ -70,7 +70,7 @@ fn decode_caps_long_clips_at_thirty_seconds() {
     assert_eq!(clip.duration_secs, 30.0);
 }
 #[test]
-fn decode_missing_invalid_and_empty_files_fail_cleanly() {
+fn decoder_rejects_missing_invalid_and_empty_files() {
     let dir = TempDir::new();
     let path = dir.0.join("bad.wav");
     assert!(load_clip(&path).is_err());
@@ -131,7 +131,7 @@ fn local_matching_distinguishes_tonal_and_percussive_patches() {
     assert!(p.sustain <= 0.1);
 }
 #[test]
-fn local_matching_empty_silent_and_short_stems_returns_valid_patch() {
+fn local_matching_returns_valid_patches_for_empty_silent_and_short_stems() {
     for samples in [vec![], vec![0.0; 16], vec![0.0; 8192]] {
         let stem = Stem {
             label: "empty".into(),
@@ -177,7 +177,7 @@ fn preview_resamples_and_stop_preserves_existing_audio() {
     assert_eq!(mix(&mut playback, 2, 16000.0)[0], [0.1, 0.1]);
 }
 #[test]
-fn preview_without_samples_or_with_empty_buffer_is_safe() {
+fn preview_preserves_output_when_no_samples_are_available() {
     let (p, mut playback) = PreviewPlayer::channel();
     p.play().unwrap();
     assert_eq!(mix(&mut playback, 2, 44100.0)[0], [0.1, 0.1]);
@@ -185,7 +185,7 @@ fn preview_without_samples_or_with_empty_buffer_is_safe() {
     assert_eq!(mix(&mut playback, 2, 0.0)[0], [0.1, 0.1]);
 }
 #[test]
-fn upload_separate_match_and_preset_pipeline() {
+fn uploaded_tone_produces_a_matched_preset_that_round_trips() {
     let dir = TempDir::new();
     let path = dir.0.join("tone.wav");
     let pcm: Vec<_> = tone(125.0, 16000, 8192)
@@ -205,4 +205,61 @@ fn upload_separate_match_and_preset_pipeline() {
         .unwrap();
     assert_eq!(events.len(), 129);
     assert_eq!(restored.name, "AudioCopy — Bass");
+}
+
+#[test]
+fn decoder_recognizes_extensionless_wav_and_honors_packet_cancellation() {
+    let dir = TempDir::new();
+    let path = dir.0.join("clip");
+    std::fs::write(&path, wav(&[16384; 256], 1, 16000)).unwrap();
+    assert_eq!(load_clip(&path).unwrap().samples[0], 0.5);
+    let entered = std::cell::Cell::new(false);
+    let error = super::decode::load_clip_cancellable(&path, &|| entered.replace(true))
+        .err()
+        .unwrap();
+    assert!(error.contains("stopped"));
+    std::fs::write(&path, wav(&[0; 256], 1, 384001)).unwrap();
+    assert!(load_clip(&path).err().unwrap().contains("budget"));
+}
+
+#[test]
+fn analysis_and_separation_reject_inputs_above_rate_and_sample_limits() {
+    for (rate, samples) in [(384001, vec![0.; 64]), (384000, vec![0.; 30 * 384000 + 1])] {
+        let mut c = clip(samples);
+        c.sample_rate = rate;
+        assert!(
+            separate::separate(Engine::Dsp, &c)
+                .err()
+                .unwrap()
+                .contains("budget")
+        );
+        let stem = Stem {
+            sample_rate: rate,
+            samples: c.samples,
+            kind: StemKind::Full,
+            label: "mix".into(),
+        };
+        let base = PresetData::capture(&SineParams::default());
+        assert!(
+            analyze::match_local_snapshot(&stem, base, &|| false)
+                .err()
+                .unwrap()
+                .contains("budget")
+        );
+    }
+}
+
+#[test]
+fn decoder_rejects_nonfinite_ieee_float_samples() {
+    let dir = TempDir::new();
+    let path = dir.0.join("invalid.wav");
+    let mut bytes = wav(&[0, 0], 1, 16000);
+    bytes[20..22].copy_from_slice(&3u16.to_le_bytes());
+    bytes[28..32].copy_from_slice(&64000u32.to_le_bytes());
+    bytes[32..34].copy_from_slice(&4u16.to_le_bytes());
+    bytes[34..36].copy_from_slice(&32u16.to_le_bytes());
+    bytes[44..48].copy_from_slice(&f32::NAN.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let error = load_clip(&path).err().unwrap();
+    assert!(error.contains("nonfinite"), "{error}");
 }

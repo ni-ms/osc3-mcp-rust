@@ -97,99 +97,17 @@ impl View for ParamKnob {
     }
 
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
-        let bounds = cx.bounds();
-        let size = bounds.w.min(bounds.h);
-        if size <= 0.0 {
-            return;
-        }
-
-        let opacity = cx.opacity();
-        let track_color = cx.background_color();
-        let accent_color = cx.font_color();
-        let accent =
-            vg::Color::from_argb(255, accent_color.r(), accent_color.g(), accent_color.b());
-        let track = vg::Color::from_argb(255, track_color.r(), track_color.g(), track_color.b());
-
-        let cx0 = bounds.x + bounds.w * 0.5;
-        let cy0 = bounds.y + bounds.h * 0.5;
-
-        let stroke = (size * 0.11).max(2.5);
-        let radius = size * 0.5 - stroke * 0.5 - 1.0;
-        let oval = vg::Rect::new(cx0 - radius, cy0 - radius, cx0 + radius, cy0 + radius);
-
-        let value_sweep = ARC_SWEEP * self.param_base.modulated_normalized_value().clamp(0.0, 1.0);
-
-        // Hover glow — a soft accent ring drawn behind everything.
-        if self.hovered {
-            let mut glow = vg::Paint::default();
-            glow.set_anti_alias(true);
-            glow.set_style(vg::PaintStyle::Stroke);
-            glow.set_stroke_width(stroke * 1.7);
-            glow.set_stroke_cap(vg::PaintCap::Round);
-            glow.set_color(vg::Color::from_argb(70, accent.r(), accent.g(), accent.b()));
-            glow.set_alpha_f(glow.alpha_f() * opacity);
-            canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &glow);
-        }
-
-        // Background track arc (full sweep, dim).
-        let mut track_paint = vg::Paint::default();
-        track_paint.set_anti_alias(true);
-        track_paint.set_style(vg::PaintStyle::Stroke);
-        track_paint.set_stroke_width(stroke);
-        track_paint.set_stroke_cap(vg::PaintCap::Round);
-        track_paint.set_color(track);
-        track_paint.set_alpha_f(opacity);
-        canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &track_paint);
-
-        // Active value arc (accent).
-        if value_sweep > 0.0 {
-            let mut value_paint = vg::Paint::default();
-            value_paint.set_anti_alias(true);
-            value_paint.set_style(vg::PaintStyle::Stroke);
-            value_paint.set_stroke_width(stroke);
-            value_paint.set_stroke_cap(vg::PaintCap::Round);
-            value_paint.set_color(accent);
-            value_paint.set_alpha_f(opacity);
-            canvas.draw_arc(oval, ARC_START, value_sweep, false, &value_paint);
-        }
-
-        // Recessed knob body.
-        let body_radius = radius - stroke * 0.95;
-        if body_radius > 0.0 {
-            let mut body = vg::Paint::default();
-            body.set_anti_alias(true);
-            body.set_style(vg::PaintStyle::Fill);
-            body.set_color(vg::Color::from_argb(255, 26, 26, 32));
-            body.set_alpha_f(opacity);
-            canvas.draw_circle((cx0, cy0), body_radius, &body);
-
-            // Thin rim to lift the body off the background.
-            let mut rim = vg::Paint::default();
-            rim.set_anti_alias(true);
-            rim.set_style(vg::PaintStyle::Stroke);
-            rim.set_stroke_width((size * 0.02).max(1.0));
-            rim.set_color(vg::Color::from_argb(255, 48, 48, 58));
-            rim.set_alpha_f(opacity);
-            canvas.draw_circle((cx0, cy0), body_radius, &rim);
-
-            // Indicator line pointing to the current value.
-            let angle = (ARC_START + value_sweep).to_radians();
-            let (sin, cos) = angle.sin_cos();
-            let r_inner = body_radius * 0.30;
-            let r_outer = body_radius * 0.88;
-            let mut indicator = vg::Paint::default();
-            indicator.set_anti_alias(true);
-            indicator.set_style(vg::PaintStyle::Stroke);
-            indicator.set_stroke_width((size * 0.06).max(1.5));
-            indicator.set_stroke_cap(vg::PaintCap::Round);
-            indicator.set_color(accent);
-            indicator.set_alpha_f(opacity);
-            canvas.draw_line(
-                (cx0 + cos * r_inner, cy0 + sin * r_inner),
-                (cx0 + cos * r_outer, cy0 + sin * r_outer),
-                &indicator,
-            );
-        }
+        let track = cx.background_color();
+        let accent = cx.font_color();
+        paint_knob(
+            canvas,
+            cx.bounds(),
+            self.param_base.modulated_normalized_value(),
+            self.hovered,
+            cx.opacity(),
+            vg::Color::from_rgb(track.r(), track.g(), track.b()),
+            vg::Color::from_rgb(accent.r(), accent.g(), accent.b()),
+        );
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
@@ -262,3 +180,102 @@ impl View for ParamKnob {
         });
     }
 }
+
+fn paint_knob(
+    canvas: &Canvas,
+    bounds: BoundingBox,
+    value: f32,
+    hovered: bool,
+    opacity: f32,
+    track: vg::Color,
+    accent: vg::Color,
+) {
+    let size = bounds.w.min(bounds.h);
+    if size <= 0.0 {
+        return;
+    }
+    let cx0 = bounds.x + bounds.w * 0.5;
+    let cy0 = bounds.y + bounds.h * 0.5;
+
+    let stroke = (size * 0.11).max(2.5);
+    let radius = size * 0.5 - stroke * 0.5 - 1.0;
+    let oval = vg::Rect::new(cx0 - radius, cy0 - radius, cx0 + radius, cy0 + radius);
+
+    let value_sweep = ARC_SWEEP * value.clamp(0.0, 1.0);
+
+    // Hover glow — a soft accent ring drawn behind everything.
+    if hovered {
+        let mut glow = vg::Paint::default();
+        glow.set_anti_alias(true);
+        glow.set_style(vg::PaintStyle::Stroke);
+        glow.set_stroke_width(stroke * 1.7);
+        glow.set_stroke_cap(vg::PaintCap::Round);
+        glow.set_color(vg::Color::from_argb(70, accent.r(), accent.g(), accent.b()));
+        glow.set_alpha_f(glow.alpha_f() * opacity);
+        canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &glow);
+    }
+
+    // Background track arc (full sweep, dim).
+    let mut track_paint = vg::Paint::default();
+    track_paint.set_anti_alias(true);
+    track_paint.set_style(vg::PaintStyle::Stroke);
+    track_paint.set_stroke_width(stroke);
+    track_paint.set_stroke_cap(vg::PaintCap::Round);
+    track_paint.set_color(track);
+    track_paint.set_alpha_f(opacity);
+    canvas.draw_arc(oval, ARC_START, ARC_SWEEP, false, &track_paint);
+
+    // Active value arc (accent).
+    if value_sweep > 0.0 {
+        let mut value_paint = vg::Paint::default();
+        value_paint.set_anti_alias(true);
+        value_paint.set_style(vg::PaintStyle::Stroke);
+        value_paint.set_stroke_width(stroke);
+        value_paint.set_stroke_cap(vg::PaintCap::Round);
+        value_paint.set_color(accent);
+        value_paint.set_alpha_f(opacity);
+        canvas.draw_arc(oval, ARC_START, value_sweep, false, &value_paint);
+    }
+
+    // Recessed knob body.
+    let body_radius = radius - stroke * 0.95;
+    if body_radius > 0.0 {
+        let mut body = vg::Paint::default();
+        body.set_anti_alias(true);
+        body.set_style(vg::PaintStyle::Fill);
+        body.set_color(vg::Color::from_argb(255, 26, 26, 32));
+        body.set_alpha_f(opacity);
+        canvas.draw_circle((cx0, cy0), body_radius, &body);
+
+        // Thin rim to lift the body off the background.
+        let mut rim = vg::Paint::default();
+        rim.set_anti_alias(true);
+        rim.set_style(vg::PaintStyle::Stroke);
+        rim.set_stroke_width((size * 0.02).max(1.0));
+        rim.set_color(vg::Color::from_argb(255, 48, 48, 58));
+        rim.set_alpha_f(opacity);
+        canvas.draw_circle((cx0, cy0), body_radius, &rim);
+
+        // Indicator line pointing to the current value.
+        let angle = (ARC_START + value_sweep).to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let r_inner = body_radius * 0.30;
+        let r_outer = body_radius * 0.88;
+        let mut indicator = vg::Paint::default();
+        indicator.set_anti_alias(true);
+        indicator.set_style(vg::PaintStyle::Stroke);
+        indicator.set_stroke_width((size * 0.06).max(1.5));
+        indicator.set_stroke_cap(vg::PaintCap::Round);
+        indicator.set_color(accent);
+        indicator.set_alpha_f(opacity);
+        canvas.draw_line(
+            (cx0 + cos * r_inner, cy0 + sin * r_inner),
+            (cx0 + cos * r_outer, cy0 + sin * r_outer),
+            &indicator,
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "knob_tests.rs"]
+mod tests;

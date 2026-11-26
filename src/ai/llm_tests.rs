@@ -13,7 +13,7 @@ fn config_defaults_and_legacy_json_are_compatible() {
     assert!(legacy.readiness_error().is_none());
 }
 #[test]
-fn config_disk_roundtrip_and_first_launch_creation() {
+fn config_creates_defaults_on_first_launch_and_round_trips_saved_values() {
     let dir = TempDir::new();
     let path = dir.0.join("nested/config.json");
     let mut cfg = AiConfig::load_from(&path);
@@ -59,7 +59,7 @@ fn ollama_endpoint_trims_slashes_and_uses_fallback() {
     assert!(cfg.readiness_error().is_some());
 }
 #[test]
-fn requests_have_correct_body_endpoint_and_provider_auth() {
+fn chat_requests_post_the_payload_to_the_selected_provider_with_its_credentials() {
     let client = reqwest::Client::new();
     let mut cfg = AiConfig {
         api_key: " example-key ".into(),
@@ -79,7 +79,7 @@ fn requests_have_correct_body_endpoint_and_provider_auth() {
     assert!(!req.headers().contains_key("authorization"));
 }
 #[test]
-fn tool_arguments_accept_string_object_and_bad_input() {
+fn tool_arguments_parse_objects_and_reject_malformed_input() {
     assert_eq!(
         parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)).unwrap(),
         json!({"parameter":"attack","value":"0.5"})
@@ -426,4 +426,36 @@ fn stalled_body_wait_times_out_with_explicit_deadline() {
     assert!(result.unwrap_err().contains("timed out"));
     release.send(()).unwrap();
     server.join().unwrap();
+}
+
+#[test]
+fn incomplete_tool_calls_identify_invalid_provider_responses() {
+    for call in [
+        json!({"id":"","function":{"name":"get_state","arguments":{}}}),
+        json!({"id":"1","function":{"name":"","arguments":{}}}),
+        json!({"id":"1","function":{"name":"get_state"}}),
+    ] {
+        let response = json!({"choices":[{"message":{"tool_calls":[call]}}]});
+        assert!(
+            validate_response(&response)
+                .unwrap_err()
+                .contains("incomplete tool call")
+        );
+    }
+}
+
+#[test]
+fn bad_request_errors_include_provider_specific_guidance_and_details() {
+    for (provider, prefix) in [
+        (AiProvider::GoogleAiStudio, "Google AI Studio rejected"),
+        (AiProvider::Ollama, "API error 400"),
+    ] {
+        let config = AiConfig {
+            provider,
+            ..Default::default()
+        };
+        let message = config.api_error(400, "invalid input");
+        assert!(message.starts_with(prefix));
+        assert!(message.ends_with("invalid input"));
+    }
 }

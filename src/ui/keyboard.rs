@@ -81,20 +81,13 @@ impl Keyboard {
     }
 }
 
-impl Drop for Keyboard {
-    fn drop(&mut self) {
-        self.note.set(NOTE_OFF);
-    }
-}
-
-impl View for Keyboard {
-    fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
-        let b = cx.bounds();
+impl Keyboard {
+    fn paint(&self, canvas: &Canvas, b: BoundingBox, opacity: f32) {
         let w = b.w / WHITE.len() as f32;
         let note = self.note.load();
         let mut paint = vg::Paint::default();
         paint.set_anti_alias(true);
-        paint.set_alpha_f(cx.opacity());
+        paint.set_alpha_f(opacity);
         for (i, n) in WHITE.iter().enumerate() {
             paint.set_color(if *n == note {
                 vg::Color::from_rgb(129, 140, 248)
@@ -127,6 +120,18 @@ impl View for Keyboard {
                 &paint,
             );
         }
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        self.note.set(NOTE_OFF);
+    }
+}
+
+impl View for Keyboard {
+    fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
+        self.paint(canvas, cx.bounds(), cx.opacity());
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
@@ -174,8 +179,15 @@ mod tests {
         assert_eq!(hit_note(40.0, 10.0, 600.0, 76.0), 61);
         assert_eq!(hit_note(40.0, 70.0, 600.0, 76.0), 62);
         assert_eq!(hit_note(599.0, 70.0, 600.0, 76.0), 84);
-        for (x, y) in [(-1.0, 0.0), (600.0, 0.0), (0.0, 76.0)] {
+        assert_eq!(hit_note(0., 0., 0., 76.), NOTE_OFF);
+        assert_eq!(hit_note(0., 0., 600., 0.), NOTE_OFF);
+        assert_eq!(hit_note(20., 0., 600., 76.), 60);
+        for (x, y) in [(0.0, -1.0), (-1.0, 0.0), (600.0, 0.0), (0.0, 76.0)] {
             assert_eq!(hit_note(x, y, 600.0, 76.0), NOTE_OFF);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "keyboard_render_tests.rs"]
+mod render_tests;

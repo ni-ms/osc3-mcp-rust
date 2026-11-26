@@ -40,7 +40,7 @@ fn every_preset_parameter_resolves_to_one_distinct_host_gesture() {
     assert_eq!(pointers.len(), 43);
 }
 #[test]
-fn numeric_strings_and_range_clamping_work() {
+fn frequency_writes_parse_numeric_strings_and_clamp_to_host_limits() {
     let p = SineParams::default();
     for (value, expected) in [
         (json!(" 880 "), p.osc1.frequency.preview_normalized(880.0)),
@@ -193,7 +193,7 @@ fn numeric_invalid_values_and_unknown_enums_never_emit() {
 }
 
 #[test]
-fn integer_numeric_rounding_and_string_contract_are_preserved() {
+fn octave_writes_round_numeric_ties_away_from_zero_and_reject_fractional_strings() {
     let params = SineParams::default();
     for (value, expected) in [(json!(1.5), 2), (json!(-1.5), -2), (json!(" 3 "), 3)] {
         let mut events = Vec::new();

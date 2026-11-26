@@ -9,16 +9,13 @@ use crate::ai::{
     preset::PresetData,
     tools::{self, CommandTarget},
 };
-use crate::jobs::{
-    CPU_WORKERS, ClipGeneration, EditorServices, FILE_PICKERS, JobOwner, JobTicket, NETWORK_WORKERS,
-};
+use crate::jobs::{ClipGeneration, EditorServices, JobOwner, JobTicket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vizia_plug::vizia::prelude::*;
 
 use crate::SineParams;
-use crate::ai::llm::AiConfig;
 
 use super::decode::Clip;
 use super::playback::PreviewPlayer;
@@ -223,30 +220,30 @@ impl Model for AudioCopyState {
                 self.generation = ClipGeneration::fresh();
                 self.stems.clear();
                 self.stems_full.clear();
-                let Some(permit) = FILE_PICKERS.try_acquire() else {
+                let Some(permit) = self.services.file_pickers.try_acquire() else {
                     self.status = "Audio file dialogs are already open. Dismiss one before uploading again.".into();
                     return;
                 };
+                let pick_file = self.services.pick_audio.clone();
+                let cpu_workers = self.services.cpu_workers;
                 let ticket = self.begin(Operation::Loading);
                 self.status = "Choose an audio file…".into();
                 cx.spawn(move |proxy| {
                     let picker_permit = permit;
-                    let picked = rfd::FileDialog::new().add_filter("Audio",
-                        &["wav", "mp3", "flac", "ogg", "oga", "aif", "aiff", "m4a", "aac"])
-                        .pick_file();
+                    let picked = pick_file();
                     drop(picker_permit);
                     if !ticket.is_current() { return; }
                     let Some(path) = picked else {
                         let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, "Upload cancelled.".into()));
                         return;
                     };
-                    let Some(cpu_permit) = CPU_WORKERS.try_acquire() else {
+                    let Some(cpu_permit) = cpu_workers.try_acquire() else {
                         let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, "Audio workers are busy. Try uploading after processing finishes.".into()));
                         return;
                     };
                     let _cpu_permit = cpu_permit;
-                    let started = Instant::now();
-                    let stopped = || !ticket.is_current() || started.elapsed() > Duration::from_secs(60);
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    let stopped = || ticket.stopped_by(deadline);
                     match super::decode::load_clip_cancellable(&path, &stopped) {
                         Ok(clip) => { let _ = proxy.emit(AudioCopyEvent::ClipLoaded(ticket, clip)); }
                         Err(e) => { let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, format!("Couldn't load: {e}"))); }
@@ -264,7 +261,7 @@ impl Model for AudioCopyState {
             AudioCopyEvent::Separate => {
                 if self.busy { return; }
                 let Some(clip) = self.clip.clone() else { self.status = "Upload a clip first.".into(); return; };
-                let Some(permit) = CPU_WORKERS.try_acquire() else {
+                let Some(permit) = self.services.cpu_workers.try_acquire() else {
                     self.status = "Audio workers are busy. Try again after processing finishes.".into(); return;
                 };
                 let engine = if self.use_ml { Engine::Ml } else { Engine::Dsp };
@@ -272,8 +269,8 @@ impl Model for AudioCopyState {
                 self.status = "Separating…".into();
                 cx.spawn(move |proxy| {
                     let _permit = permit;
-                    let started = Instant::now();
-                    let stopped = || !ticket.is_current() || started.elapsed() > Duration::from_secs(120);
+                    let deadline = Instant::now() + Duration::from_secs(120);
+                    let stopped = || ticket.stopped_by(deadline);
                     match separate::separate_cancellable(engine, &clip, &stopped) {
                         Ok((stems, note)) => { let _ = proxy.emit(AudioCopyEvent::StemsReady(ticket, stems, note)); }
                         Err(e) => { let _ = proxy.emit(AudioCopyEvent::SeparateFailed(ticket, e)); }
@@ -308,15 +305,15 @@ impl Model for AudioCopyState {
                 if self.busy || *source != self.generation { return; }
                 let Some(stem) = self.stems_full.get(*i).cloned() else { return; };
                 let Some(rt) = self.services.runtime.clone() else { self.status = "Async runtime unavailable.".into(); return; };
-                let Some(permit) = CPU_WORKERS.try_acquire() else { self.status = "Audio workers are busy. Try again after processing finishes.".into(); return; };
+                let Some(permit) = self.services.cpu_workers.try_acquire() else { self.status = "Audio workers are busy. Try again after processing finishes.".into(); return; };
                 let base = PresetData::capture(&self.params);
                 let params = self.params.clone();
                 let ticket = self.begin(Operation::LocalMatching);
                 self.status = format!("Matching \"{}\" locally…", stem.label);
                 cx.spawn(move |proxy| {
                     let _permit = permit;
-                    let started = Instant::now();
-                    let stopped = || !ticket.is_current() || started.elapsed() > Duration::from_secs(60);
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    let stopped = || ticket.stopped_by(deadline);
                     let msg = match analyze::match_local_snapshot(&stem, base, &stopped) {
                         Ok(preset) => {
                             let result = rt.block_on(tools::apply_preset(proxy, &params, &preset, &ticket, CommandTarget::AudioCopy));
@@ -336,9 +333,9 @@ impl Model for AudioCopyState {
                 if self.busy || *source != self.generation { return; }
                 let Some(stem) = self.stems_full.get(*i).cloned() else { return; };
                 let Some(rt) = self.services.runtime.clone() else { self.status = "Async runtime unavailable.".into(); return; };
-                let cfg = AiConfig::load();
+                let cfg = (self.services.load_config)();
                 if let Some(error) = cfg.readiness_error() { self.status = error; return; }
-                let Some(permit) = NETWORK_WORKERS.try_acquire() else { self.status = "AI workers are busy. Try again after a request finishes.".into(); return; };
+                let Some(permit) = self.services.network_workers.try_acquire() else { self.status = "AI workers are busy. Try again after a request finishes.".into(); return; };
                 let ticket = self.begin(Operation::AiMatching);
                 self.status = format!("Asking the AI to match \"{}\"…", stem.label);
                 let params = self.params.clone();
@@ -462,7 +459,7 @@ mod tests {
         let mut context = Context::new();
         state.event(&mut EventContext::new(&mut context), &mut Event::new(event));
     }
-    fn clip(name: &str) -> Clip {
+    pub(super) fn clip(name: &str) -> Clip {
         Clip {
             samples: Arc::new(vec![0.1; 2048]),
             sample_rate: 16000,
@@ -470,7 +467,7 @@ mod tests {
             duration_secs: 0.128,
         }
     }
-    fn stem() -> Stem {
+    pub(super) fn stem() -> Stem {
         Stem {
             label: "Bass".into(),
             samples: Arc::new(vec![0.1; 2048]),
@@ -479,7 +476,7 @@ mod tests {
         }
     }
     #[test]
-    fn separate_without_clip_and_invalid_indices_are_safe() {
+    fn missing_clip_and_unknown_stems_leave_audio_copy_idle() {
         let mut state = state();
         change(&mut state, AudioCopyEvent::Separate);
         assert_eq!(state.status, "Upload a clip first.");
@@ -579,3 +576,7 @@ mod tests {
         assert!(!pending.is_current());
     }
 }
+
+#[cfg(test)]
+#[path = "workflow_tests.rs"]
+mod workflow_tests;

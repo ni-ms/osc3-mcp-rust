@@ -33,7 +33,7 @@ fn wav_resampling_interpolates_and_preserves_duration() {
     assert_eq!(encode_wav_mono(&[], 0, 0).len(), 44);
 }
 #[test]
-fn cloud_tool_argument_parser_handles_gateway_variants() {
+fn cloud_tool_arguments_accept_objects_and_encoded_objects_and_reject_invalid_json() {
     assert_eq!(
         parse_arguments(&json!("{\"value\":3}")).unwrap(),
         json!({"value":3})

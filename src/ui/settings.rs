@@ -257,19 +257,24 @@ impl Model for SettingsState {
 /// before placing [`settings_button`] / [`settings_overlay`].
 pub fn build_settings_model(cx: &mut Context) {
     let cfg = AiConfig::load();
-    SettingsState {
-        is_open: false,
-        section: SettingsSection::Ai,
-        provider: cfg.provider,
-        api_key: cfg.api_key,
-        model: cfg.model,
-        gemini_api_key: cfg.gemini_api_key,
-        gemini_model: cfg.gemini_model,
-        ollama_url: cfg.ollama_url,
-        ollama_model: cfg.ollama_model,
-        temperature: cfg.temperature,
+    SettingsState::from_config(cfg).build(cx);
+}
+
+impl SettingsState {
+    fn from_config(cfg: AiConfig) -> Self {
+        Self {
+            is_open: false,
+            section: SettingsSection::Ai,
+            provider: cfg.provider,
+            api_key: cfg.api_key,
+            model: cfg.model,
+            gemini_api_key: cfg.gemini_api_key,
+            gemini_model: cfg.gemini_model,
+            ollama_url: cfg.ollama_url,
+            ollama_model: cfg.ollama_model,
+            temperature: cfg.temperature,
+        }
     }
-    .build(cx);
 }
 
 /// The gear button for the app header.
@@ -529,20 +534,8 @@ pub fn settings_overlay(cx: &mut Context) {
 mod tests {
     use super::*;
     #[test]
-    fn overlay_toggle_close_and_section_selection() {
-        let cfg = AiConfig::default();
-        let mut state = SettingsState {
-            is_open: false,
-            section: SettingsSection::Ai,
-            provider: cfg.provider,
-            api_key: cfg.api_key,
-            model: cfg.model,
-            gemini_api_key: cfg.gemini_api_key,
-            gemini_model: cfg.gemini_model,
-            ollama_url: cfg.ollama_url,
-            ollama_model: cfg.ollama_model,
-            temperature: cfg.temperature,
-        };
+    fn settings_overlay_opens_switches_sections_and_closes() {
+        let mut state = SettingsState::from_config(AiConfig::default());
         let mut context = Context::new();
         let mut cx = EventContext::new(&mut context);
         state.event(&mut cx, &mut Event::new(SettingsEvent::Toggle));
@@ -557,3 +550,7 @@ mod tests {
         assert_eq!(state.temperature, 0.7);
     }
 }
+
+#[cfg(test)]
+#[path = "settings_overlay_tests.rs"]
+mod overlay_tests;

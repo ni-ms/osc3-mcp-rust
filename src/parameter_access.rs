@@ -492,7 +492,7 @@ fn as_i32(v: &Value) -> Result<i32, String> {
         // Keep historical numeric rounding (nearest, ties away from zero),
         // but reject overflow instead of silently saturating or wrapping.
         let rounded = n.round();
-        if !rounded.is_finite() || rounded < i32::MIN as f64 || rounded > i32::MAX as f64 {
+        if !(i32::MIN as f64..=i32::MAX as f64).contains(&rounded) {
             return Err("integer must be finite and fit in i32".to_string());
         }
         return Ok(rounded as i32);

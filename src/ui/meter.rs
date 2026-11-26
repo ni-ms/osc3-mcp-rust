@@ -95,7 +95,12 @@ impl View for Meter {
     }
 
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
-        let bounds = cx.bounds();
+        self.paint(canvas, cx.bounds(), cx.opacity());
+    }
+}
+
+impl Meter {
+    fn paint(&self, canvas: &Canvas, bounds: BoundingBox, opacity: f32) {
         if bounds.w <= 0.0 || bounds.h <= 0.0 {
             return;
         }
@@ -136,7 +141,11 @@ impl View for Meter {
         paint.set_anti_alias(true);
         paint.set_style(vg::PaintStyle::Fill);
         paint.set_color(color);
-        paint.set_alpha_f(cx.opacity());
+        paint.set_alpha_f(opacity);
         canvas.draw_round_rect(rect, radius, radius, &paint);
     }
 }
+
+#[cfg(test)]
+#[path = "meter_tests.rs"]
+mod tests;

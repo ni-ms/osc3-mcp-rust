@@ -38,7 +38,7 @@ pub fn match_local(stem: &Stem, base: &SineParams) -> PresetData {
 pub fn match_local_snapshot(
     stem: &Stem,
     mut p: PresetData,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<PresetData, String> {
     if stem.sample_rate > 384_000 || stem.samples.len() > 30 * 384_000 {
         return Err("Stem exceeds the processing budget.".into());
@@ -114,7 +114,7 @@ fn analyze(
     samples: &[f32],
     sample_rate: u32,
     kind: StemKind,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Analysis, String> {
     let sr = sample_rate.max(1) as f32;
     let (centroid, harmonicity) = spectral(samples, sr);
@@ -191,7 +191,7 @@ fn spectral(samples: &[f32], sr: f32) -> (f32, f32) {
     };
 
     // Spectral flatness = geometric mean / arithmetic mean of the magnitudes.
-    let flatness = if total > 1e-9 && count > 0 {
+    let flatness = if total > 1e-9 {
         let geo = (log_sum / count as f32).exp();
         let arith = total / count as f32;
         (geo / arith).clamp(0.0, 1.0)
@@ -279,12 +279,26 @@ mod lifecycle_tests {
         let matched = match_local_snapshot(&stem, base.clone(), &|| false).unwrap();
         assert_eq!(matched.phase2, 0.37);
         assert_eq!(matched.filter_attack, 0.23);
-        let checks = Cell::new(0);
-        let stopped = || {
-            checks.set(checks.get() + 1);
-            checks.get() >= 2
-        };
-        assert!(match_local_snapshot(&stem, base, &stopped).is_err());
-        assert_eq!(checks.get(), 2);
+        for stop_at in 1..=3 {
+            let checks = Cell::new(0);
+            let stopped = || {
+                checks.set(checks.get() + 1);
+                checks.get() == stop_at
+            };
+            assert!(match_local_snapshot(&stem, base.clone(), &stopped).is_err());
+            assert_eq!(checks.get(), stop_at);
+        }
+    }
+
+    #[test]
+    fn harmonicity_thresholds_select_saw_triangle_and_sine_patches() {
+        for (value, expected) in [
+            (0.6, "sawtooth"),
+            (0.61, "triangle"),
+            (0.85, "triangle"),
+            (0.86, "sine"),
+        ] {
+            assert_eq!(pick_waveform(value, StemKind::Harmonic), expected);
+        }
     }
 }

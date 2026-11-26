@@ -72,7 +72,7 @@ pub fn separate(engine: Engine, clip: &Clip) -> Result<(Vec<Stem>, Option<String
 pub fn separate_cancellable(
     engine: Engine,
     clip: &Clip,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(Vec<Stem>, Option<String>), String> {
     check_stopped(stopped)?;
     match engine {
@@ -112,7 +112,7 @@ fn rms(sig: &[f32]) -> f32 {
     (sum_sq / sig.len() as f32).sqrt()
 }
 
-fn check_stopped(stopped: &impl Fn() -> bool) -> Result<(), String> {
+fn check_stopped(stopped: &dyn Fn() -> bool) -> Result<(), String> {
     if stopped() {
         Err("Processing stopped or exceeded its time budget.".into())
     } else {
@@ -120,7 +120,7 @@ fn check_stopped(stopped: &impl Fn() -> bool) -> Result<(), String> {
     }
 }
 
-fn dsp_separate_cancellable(clip: &Clip, stopped: &impl Fn() -> bool) -> Result<Vec<Stem>, String> {
+fn dsp_separate_cancellable(clip: &Clip, stopped: &dyn Fn() -> bool) -> Result<Vec<Stem>, String> {
     check_stopped(stopped)?;
     if clip.sample_rate == 0 || clip.sample_rate > 384_000 || clip.samples.len() > 30 * 384_000 {
         return Err("Clip exceeds the processing budget.".into());
@@ -314,6 +314,12 @@ fn dsp_separate_cancellable(clip: &Clip, stopped: &impl Fn() -> bool) -> Result<
 mod cancellation_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn rms_measures_signal_energy_and_treats_empty_input_as_silence() {
+        assert_eq!(rms(&[]), 0.);
+        assert_eq!(rms(&[-0.5, 0.5]), 0.5);
+    }
 
     #[test]
     fn cancellation_between_fft_stages_stops_work_and_ml_fallback() {

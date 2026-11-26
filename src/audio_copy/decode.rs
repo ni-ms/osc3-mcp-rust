@@ -35,7 +35,7 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
 
 /// Cancellation is checked between codec packets; local filesystem/codec calls
 /// themselves are synchronous. The absolute frame/rate bounds cap memory.
-pub fn load_clip_cancellable(path: &Path, stopped: &impl Fn() -> bool) -> Result<Clip, String> {
+pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Clip, String> {
     if stopped() {
         return Err("Loading stopped.".into());
     }

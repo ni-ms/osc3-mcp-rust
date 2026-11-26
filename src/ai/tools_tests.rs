@@ -68,6 +68,7 @@ fn malformed_arguments_and_missing_names_have_no_side_effects() {
     for (name, args) in [
         ("save_preset", json!({})),
         ("save_preset", json!({"name":null})),
+        ("save_preset", json!({"name":"a".repeat(513)})),
         ("save_preset", json!({"name":" "})),
         ("load_preset", json!({})),
         ("get_state", json!([])),
@@ -193,6 +194,10 @@ fn queued_unobserved_write_times_out_and_blocks_read_and_save() {
         runtime.block_on(executor.dispatch(&mut proxy, "save_preset", &json!({"name":"stale"})))["status"],
         "failed"
     );
+    assert_eq!(
+        runtime.block_on(executor.dispatch(&mut proxy, "list_presets", &json!({})))["presets"],
+        json!([])
+    );
     assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none());
 }
 
@@ -315,4 +320,77 @@ fn oversized_historical_preset_load_is_rejected_without_gestures_or_writes() {
     let mut prefix = vec![0; historical.len()];
     std::io::Read::read_exact(&mut std::fs::File::open(&path).unwrap(), &mut prefix).unwrap();
     assert_eq!(prefix, historical);
+}
+
+#[test]
+fn cancelled_commands_emit_no_status_or_parameter_gestures() {
+    let params = SineParams::default();
+    let mut owner = JobOwner::default();
+    let ticket = owner.start(None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    assert_eq!(
+        runtime.block_on(bounded(&ticket, Duration::from_secs(1), async {
+            owner.cancel()
+        })),
+        Err(CommandOutcome::Cancelled)
+    );
+    let (mut proxy, events) = crate::ai::tests::proxy();
+    CommandTarget::Chat.log(&mut proxy, &ticket, "obsolete".into());
+    assert_eq!(
+        runtime.block_on(apply_writes(
+            &mut proxy,
+            &params,
+            vec![],
+            &ticket,
+            CommandTarget::Chat
+        )),
+        CommandOutcome::Cancelled
+    );
+    let mut executor = ToolExecutor::new(&params, &ticket, CommandTarget::Chat);
+    assert_eq!(
+        runtime.block_on(executor.dispatch(&mut proxy, "get_state", &json!({})))["status"],
+        "cancelled"
+    );
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn rejected_commands_ignore_duplicate_delivery() {
+    let mut owner = JobOwner::default();
+    let (request, reply) = CommandRequest::new(&owner.start(None), vec![]);
+    request.reject();
+    request.reject();
+    request.execute(&SineParams::default(), |_| panic!("rejected gesture"));
+    assert_eq!(reply.blocking_recv().unwrap(), CommandOutcome::Cancelled);
+}
+
+#[test]
+fn preset_tools_save_and_reapply_the_current_host_patch() {
+    let params = Arc::new(SineParams::default());
+    let mut owner = JobOwner::default();
+    let ticket = owner.start(None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (mut proxy, _) = crate::ai::tests::executing_proxy(params.clone());
+    let mut executor = ToolExecutor::new(&params, &ticket, CommandTarget::Chat);
+    let dir = TempDir::new();
+    executor.presets_dir = Some(dir.0.clone());
+    let name = json!({"name":"Init"});
+    assert_eq!(
+        runtime.block_on(executor.dispatch(&mut proxy, "save_preset", &name))["status"],
+        "saved"
+    );
+    assert_eq!(
+        runtime.block_on(executor.dispatch(&mut proxy, "load_preset", &name))["status"],
+        "applied"
+    );
+    let state = runtime.block_on(executor.dispatch(&mut proxy, "get_state", &json!({})));
+    assert_eq!(state, bridge::read_state(&params));
+    let mut proxy = ContextProxy {
+        current: Entity::root(),
+        event_proxy: None,
+    };
+    assert_eq!(
+        runtime.block_on(executor.dispatch(&mut proxy, "load_preset", &name))["status"],
+        "failed"
+    );
 }

@@ -275,14 +275,7 @@ where
 
             Label::new(
                 cx,
-                params.map(move |p| {
-                    let v = octave_map(p).modulated_plain_value();
-                    if v >= 0 {
-                        format!("+{}", v)
-                    } else {
-                        format!("{}", v)
-                    }
-                }),
+                params.map(move |p| format!("{:+}", octave_map(p).modulated_plain_value())),
             )
             .class("counter-value");
 

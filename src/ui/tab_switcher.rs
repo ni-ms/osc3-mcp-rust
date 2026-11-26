@@ -191,6 +191,19 @@ mod tests {
             TabSwitcherEvent::SetTabs(vec![TabDefinition::new("new", "New")]),
         );
         assert_eq!(data.active_tab_id, "new");
-        assert_eq!(TabSwitcherData::new(vec![]).get_active_tab_index(), 0);
+        change(
+            &mut data,
+            TabSwitcherEvent::SetTabs(vec![
+                TabDefinition::new("other", "Other"),
+                TabDefinition::new("new", "Renamed"),
+            ]),
+        );
+        assert_eq!(data.get_active_tab_index(), 1);
+        change(&mut data, TabSwitcherEvent::SetTabs(vec![]));
+        assert_eq!(data.get_active_tab_index(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "tab_switcher_tests.rs"]
+mod view_tests;

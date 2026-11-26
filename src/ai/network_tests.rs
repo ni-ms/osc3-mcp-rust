@@ -194,35 +194,142 @@ fn shared_client_rejects_declared_and_streamed_body_overflow() {
 
 #[test]
 fn cancelling_shared_client_body_wait_suppresses_late_reply_and_parameter_command() {
-    let services = EditorServices::default();
-    let runtime = services.runtime.as_ref().unwrap();
-    let server = MockResponse::new(Response::DelayedToolBody);
-    let cfg = server.config();
-    let mut owner = JobOwner::default();
-    let ticket = owner.start(None);
-    let client = services.client.clone();
-    let (mut proxy, events) = crate::ai::tests::proxy();
-    let worker = runtime.spawn(async move {
-        run_conversation(
-            &mut proxy,
-            &SineParams::default(),
-            &cfg,
-            vec![],
-            ticket,
-            &client,
-        )
-        .await;
-    });
-    server.ready.recv_timeout(IO_LIMIT).unwrap();
-    owner.cancel();
-    let replacement = owner.start(None);
-    runtime
-        .block_on(async { tokio::time::timeout(IO_LIMIT, worker).await })
-        .unwrap()
-        .unwrap();
-    assert!(replacement.is_current());
-    assert!(events.0.lock().unwrap().is_empty());
-    // Complete the valid response only after cancellation has returned.
-    server.finish();
-    assert!(events.0.lock().unwrap().is_empty());
+    for target in [tools::CommandTarget::Chat, tools::CommandTarget::AudioCopy] {
+        let services = EditorServices::default();
+        let runtime = services.runtime.as_ref().unwrap();
+        let server = MockResponse::new(Response::DelayedToolBody);
+        let cfg = server.config();
+        let mut owner = JobOwner::default();
+        let ticket = owner.start(None);
+        let client = services.client.clone();
+        let (mut proxy, events) = crate::ai::tests::proxy();
+        let worker = runtime.spawn(async move {
+            match target {
+                tools::CommandTarget::Chat => {
+                    run_conversation(
+                        &mut proxy,
+                        &SineParams::default(),
+                        &cfg,
+                        vec![],
+                        ticket,
+                        &client,
+                    )
+                    .await
+                }
+                tools::CommandTarget::AudioCopy => {
+                    use crate::audio_copy::{
+                        cloud::match_cloud,
+                        separate::{Stem, StemKind},
+                    };
+                    let stem = Stem {
+                        label: "tone".into(),
+                        samples: std::sync::Arc::new(vec![0.25; 64]),
+                        sample_rate: 16000,
+                        kind: StemKind::Full,
+                    };
+                    match_cloud(
+                        &mut proxy,
+                        &SineParams::default(),
+                        &cfg,
+                        &stem,
+                        ticket,
+                        &client,
+                    )
+                    .await;
+                }
+            }
+        });
+        server.ready.recv_timeout(IO_LIMIT).unwrap();
+        owner.cancel();
+        let replacement = owner.start(None);
+        runtime
+            .block_on(async { tokio::time::timeout(IO_LIMIT, worker).await })
+            .unwrap()
+            .unwrap();
+        assert!(replacement.is_current());
+        assert!(events.0.lock().unwrap().is_empty());
+        // Complete the valid response only after cancellation has returned.
+        server.finish();
+        assert!(events.0.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn cancelling_a_pending_tool_call_ends_chat_and_audio_match_without_a_reply() {
+    use crate::audio_copy::{
+        cloud::match_cloud,
+        separate::{Stem, StemKind},
+    };
+    use vizia_plug::vizia::{
+        context::EventProxy,
+        prelude::{Entity, Event},
+    };
+    #[derive(Clone)]
+    struct Commands(Sender<Event>);
+    impl EventProxy for Commands {
+        fn send(&self, event: Event) -> Result<(), ()> {
+            self.0.send(event).map_err(|_| ())
+        }
+        fn make_clone(&self) -> Box<dyn EventProxy> {
+            Box::new(self.clone())
+        }
+    }
+    for target in [tools::CommandTarget::Chat, tools::CommandTarget::AudioCopy] {
+        let payload = json!({"choices":[{"message":{"tool_calls":[{"id":"write","function":{"name":"set_parameter","arguments":{"parameter":"attack","value":0.2}}}]}}]});
+        let (url, server) =
+            crate::tests::support::mock_chat_server(vec![(200, payload.to_string())]);
+        let cfg = AiConfig {
+            provider: AiProvider::Ollama,
+            ollama_url: url,
+            ..Default::default()
+        };
+        let (tx, rx) = channel();
+        let mut proxy = ContextProxy {
+            current: Entity::root(),
+            event_proxy: Some(Box::new(Commands(tx))),
+        };
+        let mut owner = JobOwner::default();
+        let ticket = owner.start(None);
+        let services = EditorServices::default();
+        let runtime = services.runtime.unwrap();
+        let worker = runtime.spawn(async move {
+            let params = SineParams::default();
+            match target {
+                tools::CommandTarget::Chat => {
+                    run_conversation(&mut proxy, &params, &cfg, vec![], ticket, &services.client)
+                        .await
+                }
+                tools::CommandTarget::AudioCopy => {
+                    let stem = Stem {
+                        label: "tone".into(),
+                        samples: std::sync::Arc::new(vec![0.; 64]),
+                        sample_rate: 16000,
+                        kind: StemKind::Full,
+                    };
+                    match_cloud(&mut proxy, &params, &cfg, &stem, ticket, &services.client).await;
+                }
+            }
+        });
+        let mut event = rx.recv_timeout(IO_LIMIT).unwrap();
+        let mut command = None;
+        event.map(|e: &ChatEvent, _| {
+            if let ChatEvent::Command(c) = e {
+                command = Some(c.clone())
+            }
+        });
+        event.map(|e: &crate::audio_copy::ui::AudioCopyEvent, _| {
+            if let crate::audio_copy::ui::AudioCopyEvent::Command(c) = e {
+                command = Some(c.clone())
+            }
+        });
+        let command = command.expect("tool call should wait for the editor");
+        owner.cancel();
+        command.reject();
+        runtime
+            .block_on(async { tokio::time::timeout(IO_LIMIT, worker).await })
+            .unwrap()
+            .unwrap();
+        assert!(rx.try_iter().next().is_none());
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
 }

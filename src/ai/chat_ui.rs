@@ -3,14 +3,12 @@
 //! return to the stable editor model before it emits host parameter gestures.
 //!
 //! The API key / model live in the global settings overlay (the header gear);
-//! this panel loads the shared [`AiConfig`] from disk each time it sends.
+//! this panel loads the shared [`super::llm::AiConfig`] from disk each time it sends.
 
 use crate::SineParams;
-use crate::jobs::{EditorServices, JobOwner, JobTicket, NETWORK_WORKERS};
+use crate::jobs::{EditorServices, JobOwner, JobTicket};
 use std::sync::Arc;
 use vizia_plug::vizia::prelude::*;
-
-use super::llm::AiConfig;
 
 // This `vizia_style` revision silently drops legacy spacing names like
 // `row-between`/`col-between`/`border-radius` (see editor.rs). Use `gap` for
@@ -205,7 +203,7 @@ impl Model for ChatState {
                 if text.is_empty() || self.sending {
                     return;
                 }
-                let cfg = AiConfig::load();
+                let cfg = (self.services.load_config)();
                 if let Some(err) = cfg.readiness_error() {
                     self.messages.push(ChatMessage {
                         role: Role::Assistant,
@@ -217,7 +215,7 @@ impl Model for ChatState {
                     self.status = "Async runtime unavailable.".into();
                     return;
                 };
-                let Some(permit) = NETWORK_WORKERS.try_acquire() else {
+                let Some(permit) = self.services.network_workers.try_acquire() else {
                     self.status = "AI workers are busy. Try again after a request finishes.".into();
                     return;
                 };
@@ -415,3 +413,7 @@ mod tests {
         assert!(!ticket.is_current());
     }
 }
+
+#[cfg(test)]
+#[path = "chat_send_tests.rs"]
+mod chat_send_tests;

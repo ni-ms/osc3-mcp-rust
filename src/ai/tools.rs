@@ -196,7 +196,7 @@ pub struct CommandRequest {
 }
 
 impl CommandRequest {
-    fn new(
+    pub(crate) fn new(
         ticket: &JobTicket,
         writes: Vec<ParameterWrite>,
     ) -> (Arc<Self>, oneshot::Receiver<CommandOutcome>) {

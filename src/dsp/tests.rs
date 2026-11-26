@@ -66,7 +66,7 @@ fn oscillator(wave: Waveform, phase: f32) -> f32 {
     UnisonOscillator::new(8).process(wave, 440.0, 0.0, phase, 0.0, 44100.0)
 }
 #[test]
-fn waveforms_have_expected_phase_landmarks() {
+fn oscillators_match_reference_samples_at_quarter_cycles() {
     for (wave, expected) in [
         (Waveform::Sine, [0.0, 1.0, 0.0, -1.0]),
         (Waveform::Square, [1.0, 1.0, -1.0, -1.0]),
@@ -134,7 +134,7 @@ fn response(mode: FilterMode, freq: f32) -> f32 {
     (energy / 6000.0).sqrt()
 }
 #[test]
-fn filter_modes_have_expected_frequency_response() {
+fn filter_modes_attenuate_frequencies_outside_their_passbands() {
     assert!(response(FilterMode::LowPass, 100.0) > 10.0 * response(FilterMode::LowPass, 10000.0));
     assert!(response(FilterMode::HighPass, 10000.0) > 10.0 * response(FilterMode::HighPass, 100.0));
     assert!(response(FilterMode::BandPass, 1000.0) > 3.0 * response(FilterMode::BandPass, 100.0));
@@ -216,4 +216,18 @@ fn voice_age_is_monotonic_across_envelope_stages() {
     }
     voice.note_on(64, 1.0);
     assert_eq!(voice.age(), 0);
+}
+
+#[test]
+fn reducing_unison_to_one_voice_restores_the_mono_waveform() {
+    let mut mono = UnisonOscillator::new(1);
+    let mut unison = UnisonOscillator::new(4);
+    unison.set_num_voices(4);
+    unison.set_num_voices(1);
+    for _ in 0..64 {
+        assert_eq!(
+            mono.process(Waveform::Sine, 440., 0., 0., 1., 48000.),
+            unison.process(Waveform::Sine, 440., 100., 0., 1., 48000.)
+        );
+    }
 }

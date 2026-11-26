@@ -1,10 +1,38 @@
 # Testing
 
+## Test names
+
+Use descriptive `snake_case` names. Prefer `subject_observable_behavior`, adding
+`_when_condition` when the condition distinguishes two cases. For example,
+`send_keeps_draft_when_network_is_busy` identifies both the trigger and the
+expected result in Cargo's failure output. The module path can supply the
+subject. Rust discovers tests through `#[test]`, so a `test_` prefix is optional.
+
 Run the full regression suite before committing:
 
 ```sh
 cargo test --workspace --locked
 ```
+
+## Branch coverage
+
+Use Rust nightly with the `llvm-tools-preview` component and `cargo-llvm-cov`
+to measure the workspace. The regression suite uses local HTTP fixtures. The
+branch coverage target is at least 95% of instrumented project branches.
+
+```sh
+mkdir -p target/coverage-current
+cargo +nightly llvm-cov --workspace --locked --branch --lcov \
+  --ignore-filename-regex '/vendor/' --output-path target/coverage-current/workspace.lcov
+cargo +nightly llvm-cov report --branch --json --summary-only \
+  --ignore-filename-regex '/vendor/' --output-path target/coverage-current/summary.json
+qlty coverage transform --report-format lcov --output target/coverage-current/qlty.jsonl \
+  target/coverage-current/workspace.lcov
+```
+
+Read `data[0].totals.branches` in the LLVM summary for the covered count,
+total count and percentage. Qlty converts the same LCOV file to line hits.
+
 
 Run formatting and static checks as well:
 

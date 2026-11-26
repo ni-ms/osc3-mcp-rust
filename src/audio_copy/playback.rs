@@ -356,6 +356,17 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_discards_pending_transport_commands_before_a_new_audition() {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player.audition(Arc::new(vec![1.; 8]), 16000).unwrap();
+        player.stop().unwrap();
+        player.play().unwrap();
+        player.stop_and_clear();
+        assert_eq!(render(&mut playback, 2, 16000.), [0., 0.]);
+        player.audition(Arc::new(vec![0.5; 8]), 16000).unwrap();
+        assert_eq!(render(&mut playback, 2, 16000.), [0.45, 0.45]);
+    }
+    #[test]
     fn rapid_play_stop_play_is_consumed_in_order() {
         let (player, mut playback) = PreviewPlayer::channel();
         player

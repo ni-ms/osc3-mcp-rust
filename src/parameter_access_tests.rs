@@ -735,3 +735,10 @@ fn representable_integer_extremes_clamp_before_host_range_arithmetic() {
         );
     }
 }
+
+#[test]
+fn rounded_json_integers_must_fit_both_i32_bounds() {
+    for value in [-2147483648.6, 2147483647.6] {
+        assert!(super::as_i32(&serde_json::json!(value)).is_err());
+    }
+}

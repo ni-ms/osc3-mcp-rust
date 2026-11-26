@@ -277,9 +277,10 @@ fn preset_enum_aliases_use_the_same_validated_values_as_individual_writes() {
     }
 }
 #[test]
-fn disk_save_load_list_roundtrip_and_sorted_names() {
+fn saved_presets_round_trip_and_list_in_alphabetical_order() {
     let dir = TempDir::new();
     let p = SineParams::default();
+    assert!(list_in(&dir.0.join("missing")).is_empty());
     assert!(list_in(&dir.0).is_empty());
     save_in(&dir.0, &p, "Zulu").unwrap();
     save_in(&dir.0, &p, "Alpha").unwrap();
