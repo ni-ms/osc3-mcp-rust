@@ -77,12 +77,8 @@ local Ollama models do not, so Audio Copy is best used with OpenRouter or Google
 
 - Never commit a real key. Treat the file as a secret.
 
-Todo:
+## Sound design ideas
 
-- Migrate to vizia - DONE
-- Finish pending tasks:
-- Add phase offset / detune - DONE
-- Add an adsr
 - Add a noise option
 - Custom waves (Using bezier?)
 - Reverb option Frequency gain, phase, detune
@@ -93,7 +89,6 @@ Todo:
 - WaveTable Position, Phase, Coarse/Fine tuning, Volume
 - Unison: Detune, Blend, Spread, Phase Randomization
 
-## Project plans
+## Product roadmap
 
 - [Product implementation roadmap](docs/plans/PRODUCT_IMPLEMENTATION_ROADMAP.md)
-- [Refactoring plan](docs/plans/REFACTOR_PLAN.md)

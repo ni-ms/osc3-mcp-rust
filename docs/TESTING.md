@@ -79,14 +79,9 @@ host parameter IDs and plugin identity unless intentionally breaking compatibili
 
 CI runs the workspace suite and static checks before building/releasing bundles.
 
-## Reliability phase evidence and contracts
+## Runtime contracts
 
-The October 12, 2026 baseline at `579234f` was 86 passing tests, Clippy completing
-with warnings, and formatting failing. Formatting-only changes were applied first;
-the isolated patch is retained for this session at
-`/private/tmp/tonemorph-formatting.patch`. Pre-change fixtures are documented in
-[tests/fixtures/README.md](../tests/fixtures/README.md). Do not regenerate them from
-the changed implementation to make a comparison pass.
+Keep the [historical compatibility fixtures](../tests/fixtures/README.md) independent of the implementation.
 
 `SineParams` remains the live host authority. Each editor initializes its chat and
 Audio Copy models above disposable tab content and shares one runtime/HTTP client.
@@ -159,30 +154,7 @@ of the helper profile:
 cargo run --locked --package xtask --release -- bundle osc3-mcp-rust --release --locked
 ```
 
-Final native macOS CLAP/VST3 bundles were rebuilt and inspected, including matching all 17 Mach-O
-executable/data sections to the release library and checking the bundle signatures.
-Required plugin exports and executable permissions were also checked. This is
-packaging evidence, not host loading or distribution signing/notarization.
-CI keeps verification read-only and transfers its verified bundles to the existing
-master-only publishing job. No publication occurred during this implementation.
-
-Final verification for this phase: `cargo fmt --all -- --check` passed;
-`cargo test --workspace --locked` passed **131 tests** (115 library, 3 standalone,
-13 integration); `cargo clippy --workspace --all-targets --locked` completed with
-warnings, including upstream future-compatibility and existing UI/DSP lint warnings.
-The ignored manifest-key warnings are resolved. `git diff --check` passed.
-The standalone `--help` smoke check passed. A dummy-backend GUI launch first failed
-to create an OpenGL context inside the sandbox; with desktop access it reached
-editor/stylesheet initialization. The unbundled executable was not exposed to the
-available UI automation, so no visual interaction or native-dialog check is claimed.
-The test process was closed. DAW/device checks and sustained load remain external.
-
-## P11 canonical access verification
-
-At the clean starting revision `5c5569b`, 131 tests and formatting passed. P11 adds
-13 regressions; final checks passed **144 tests** (128 library, 3 standalone,
-13 integration), formatting and diff whitespace. Clippy completed with existing
-warnings. HTTP tests used only local scripted mock servers.
+## Parameter compatibility
 
 `src/parameter_access.rs` is the control-side catalogue and typed host adapter.
 Host definitions in `src/params.rs` remain authoritative and unchanged. Preset
@@ -205,9 +177,6 @@ its intermediate i32 subtraction otherwise overflowed for representable extremes
 Numeric integers still round nearest/ties-away; integer strings remain integer-only,
 and values outside i32 are rejected. The regression exercises both extremes on
 all six integer controls, with balanced gestures and explicit expected host IDs.
-
-P11 does not expand the host guarantees above. Real DAW recall/automation and visual
-GUI/provider smoke checks remain unverified; no release or publication was made.
 
 ## Manual smoke checks
 

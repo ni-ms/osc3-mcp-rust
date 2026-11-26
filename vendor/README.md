@@ -2,7 +2,7 @@
 
 `baseview` is copied from vizia/baseview at
 `77fec022db136fb771d5775ae13d088f4f166c04`, including its MIT and Apache-2.0
-licenses. The Vizia editor uses this copy on all supported platforms.
+licenses. The upstream demo applications and their development dependencies are omitted. The Vizia editor uses this copy on all supported platforms.
 
 The local macOS patch guards against a nil NSWindow in
 `become_first_responder` and `handle_notification`. AppKit calls

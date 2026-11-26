@@ -9,9 +9,6 @@ A polyphonic triple-oscillator synthesizer plugin written in Rust on top of
 [`vizia_plug`](vendor/vizia_plug) GUI. It builds as **CLAP + VST3**
 plugins and as a **standalone application**. The workspace uses Rust 2024 and the local Vizia adapter.
 
-There is an in-progress AI-assist feature (OpenRouter via MCP-style tool calls) — see "AI layer
-is currently inert" below before touching it.
-
 ## Commands
 
 ```sh
@@ -29,12 +26,12 @@ cargo fmt
 ```
 
 - The plugin lives in the `[lib]` (`crate-type = ["cdylib", "lib"]`); `src/main.rs` is an
-  auto-detected binary that exports the standalone host via `nice_export_standalone`.
+  auto-detected binary that exports the standalone host through Nice-plug.
 - Run `cargo test --workspace --locked` for the regression suite and
   `cargo clippy --workspace --all-targets --locked` for static checks. See `docs/TESTING.md`
   for coverage and manual host/GUI smoke checks before releasing.
 - Cross-compiling to Windows uses the GNU target with `x86_64-w64-mingw32-gcc` as the linker
-  (configured in `Cargo.toml`).
+  (configured in `.cargo/config.toml`).
 
 ## Real-time safety constraint (important)
 
@@ -71,50 +68,13 @@ the `fenv_`-prefixed `filter_env: AdsrParams` in `SineParams`.
 > shared across all voices. Do **not** call `.smoothed.next()` inside the per-voice loop — N
 > active voices would advance each smoother N× per sample (this was a fixed bug).
 
-**GUI** (`editor.rs`): a `vizia` editor built by `create_vizia_editor`. The single Vizia
-model is `Data { params: Arc<SineParams> }` (`#[derive(Lens)]`). Views read params through
-the `Data::params` lens and write them by emitting `RawParamEvent::{BeginSetParameter,
-SetParameterNormalized, EndSetParameter}` — this is the idiom that gives the host proper
-automation gestures. Layout is tab-based (oscillators / envelope / filter / AI).
+**Editor and AI.** The editor registers widget styles and owns the chat and Audio Copy
+models across tab changes. Both features use the shared provider runner in
+`src/ai/llm.rs`. Parameter edits use the typed host adapter in
+`src/parameter_access.rs`. Continuous knob drags keep one gesture open until release.
 
-**Custom widgets**:
-- `knob.rs` — `ParamKnob`, built on `ParamWidgetBase`; handles drag/scroll/double-click-to-default and calls `begin/end_set_parameter`.
-- `tab_switcher.rs` — `TabSwitcher` + `TabSwitcherData` model; reusable tab bar with its own event enum.
-
-Each widget module currently injects its own CSS via `cx.add_stylesheet` and the editor has a
-large inline `UI_STYLESHEET` const; styling is CSS-string driven, not Rust-typed.
-
-**AI layer** (`ai/`): a working "AI ASSIST" tab — an in-plugin chat that drives the synth
-via a tool-calling API (OpenAI-compatible `/chat/completions`). Two backends are supported,
-selected by `AiConfig::provider` (`AiProvider::{OpenRouter, Ollama}`): the hosted **OpenRouter**
-gateway (needs an API key) and a **local Ollama** server (`http://localhost:11434/v1/...`, no
-key). Both speak the same request/response shape, so only the endpoint URL and auth differ —
-`AiConfig::{chat_endpoint, request_model, build_chat_request, readiness_error}` encapsulate the
-branch and are shared by `llm::run_conversation` and `audio_copy::cloud`. The old
-`tokio::RwLock` parameter *mirror* is gone; AI parameter writes now go through the **real
-`SineParams`** using the same `RawParamEvent` idiom as the GUI knobs, so the host sees
-automation and the audio thread reads atomics — no locks on the audio thread. The provider/
-key/model live in the **global settings overlay** (`ui/settings.rs`, the header ⚙, a left-tab
-layout: AI / Color Scheme / About), shared with the Audio Copy tab; both load `AiConfig` from
-disk on demand. Modules:
-- `chat_ui.rs` — `ChatState` model + `chat_panel` view; owns `Arc<SineParams>` and a shared
-  `tokio::Runtime`. `ChatEvent::Send` loads `AiConfig` and spawns the request via `cx.spawn`.
-- `llm.rs` — `AiConfig` (provider + OpenRouter key/slug + Ollama url/model + temperature,
-  persisted to `<config-dir>/TripleOscSynth/config.json`, **not** host state) + the multi-turn
-  agentic loop `run_conversation` (capped at `MAX_ROUNDS`). `DEFAULT_MODEL`/`SUGGESTED_MODELS`
-  (OpenRouter) and `DEFAULT_OLLAMA_MODEL`/`SUGGESTED_OLLAMA_MODELS` live here too.
-- `tools.rs` — OpenAI-style `tools` schema via `tool_schema()` (`get_state`, `set_parameter`,
-  `save`/`load`/`list_presets`) + the in-plugin `dispatch`.
-- `bridge.rs` — maps a tool's (name, value) to a real param write, emitted as a
-  `RawParamEvent` Begin/Set/End triple via a caller-supplied `emit` closure (the `cx.spawn`
-  `ContextProxy`).
-- `preset.rs` — `PresetData`, a flat serializable snapshot (`capture`/`apply`), plus JSON
-  disk storage under `<config-dir>/TripleOscSynth/presets/`. The serde field names are the
-  canonical vocabulary shared with `get_state` and `set_parameter`.
-
-The `rmcp` external-MCP-server path is **not** built; an external server would be an additive
-front-end reusing `bridge`/`preset`/`tools` (see `AI_INTEGRATION_PLAN.md` "Future" and
-`ARCHITECTURE_REVIEW.md` for the rationale behind the no-mirror design).
+Provider settings, presets, cancellation and preview ownership are documented in
+the [README](README.md) and [testing guide](docs/TESTING.md).
 
 ## Conventions
 

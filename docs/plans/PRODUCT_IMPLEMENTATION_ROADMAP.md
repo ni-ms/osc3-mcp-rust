@@ -18,7 +18,7 @@ If producers do not value the editing beta enough to pay for it, keep the trial 
 ## Contents
 
 - [1. Product Definition and Scope](#1-product-definition-and-scope)
-- [2. Current Baseline and Relationship to the Refactor Plan](#2-current-baseline-and-relationship-to-the-refactor-plan)
+- [2. Current Baseline](#2-current-baseline)
 - [3. Delivery Milestones and Part-Time Budget](#3-delivery-milestones-and-part-time-budget)
 - [4. Architecture and Data Ownership](#4-architecture-and-data-ownership)
 - [5. Safe Editing and Shared Engine Foundations](#5-safe-editing-and-shared-engine-foundations)
@@ -90,7 +90,7 @@ Do not promise universal matching, perfect cloning, mixed-track instrument isola
 - [ ] Confirm that users want editable patches, and whether they value editing alone or require reference matching.
 - [ ] Record purchase interest as a hypothesis; validate it later with actual payment for delivered functionality.
 
-## 2. Current Baseline and Relationship to the Refactor Plan
+## 2. Current Baseline
 
 ### 2.1 Implemented foundations
 
@@ -108,8 +108,6 @@ The reviewed project includes a 16-voice, three-oscillator subtractive synth wit
 | Interface/settings | [src/ui/editor.rs](../../src/ui/editor.rs), [src/ui/settings.rs](../../src/ui/settings.rs) | Vizia composition and shared provider preferences |
 | Verification/release | [TESTING.md](../TESTING.md), [.github/workflows/rust.yml](../../.github/workflows/rust.yml) | Regression coverage and initial bundle pipeline |
 
-During the earlier review, the workspace test suite passed **86 tests: 70 library, 3 standalone, and 13 integration tests**. This is a historical engineering baseline, not evidence that future features work or that every DAW, GUI interaction, provider, and audio device has been verified. The review did not establish perceptual matching quality or release performance budgets.
-
 ### 2.2 Important gaps
 
 - Current local matching uses basic spectral/envelope measurements and a largely fixed three-oscillator recipe. It does not fit settings against rendered output.
@@ -118,23 +116,11 @@ During the earlier review, the workspace test suite passed **86 tests: 70 librar
 - Live output is duplicated mono; current unison does not create true stereo spread.
 - Saw/square generation lacks bandlimiting, and expressive MIDI handling is limited.
 - AI writes are queued directly against live parameters, without an isolated proposal/history workflow.
-- Request cancellation and result identity need stronger ownership.
-- Preview sample data/rate/playback state need coherent publication and verified reclamation.
 - Preset discovery, provider onboarding, product metadata, and native release packaging need product-level treatment.
 
-### 2.3 Relationship to the existing refactoring document
+### 2.3 Compatibility during product work
 
-Read [REFACTOR_PLAN.md](REFACTOR_PLAN.md) before implementation. It describes behavior-preserving cleanup, lifecycle fixes, input validation, preview ownership, and consolidation of repeated implementation paths. This roadmap describes product evolution built on those foundations.
-
-Use these rules when reconciling the two documents:
-
-1. **Mechanical refactoring preserves current contracts.** Keep identities, current parameter IDs, serialization adapters, waveform behavior, existing provider support, and applicable established tests intact.
-2. **Bug fixes have explicit behavioral regressions.** Stale job rejection, validation, persistence failures, and preview lifetime corrections are intentional fixes and need independent evidence.
-3. **Product changes are separate work.** Proposal-only AI editing, stereo audio storage, different separation presentation, bandlimited oscillators, new MIDI expression, macros, and new matching algorithms intentionally change behavior. Do not hide them inside a cleanup commit.
-4. **Compatibility must be specified at each boundary.** Changing the UI label or adding a control does not justify changing an existing automation ID. Changing sound processing may require an engine revision even if preset JSON still parses.
-5. **Preserve the current working-tree additions.** Existing edits to README, provider configuration, AI, Audio Copy, and settings are part of the reviewed baseline. This plan does not authorize discarding them.
-
-Avoid executing two alternative architecture rewrites from the documents independently. Combine shared lifecycle/preview/parameter-access work into one agreed implementation, then introduce staged proposals and product features on top.
+Preserve plugin identities, host parameter IDs, flat preset fields, sound and automation gestures during structural changes. Use the independent fixtures and regression checks in the [testing guide](../TESTING.md). Product changes that alter those contracts need their own acceptance criteria and migration decisions.
 
 ### 2.4 Product identity and dependency decisions
 
@@ -358,7 +344,7 @@ Use immutable snapshot saving and bounded application confirmation where require
 
 ## 5. Safe Editing and Shared Engine Foundations
 
-The editing, matching, audition and playable-patch features should share one dependable foundation. Complete the relevant work in [REFACTOR_PLAN.md](REFACTOR_PLAN.md) before building product behavior on top of it. That plan preserves the current 43 host parameters, plugin identity, saved formats, synthesis, provider support and normal tool behavior while fixing ownership and correctness defects.
+The editing, matching, audition and playable-patch features should share one dependable foundation. Build on the existing job tickets, typed parameter access and preview queues.
 
 Keep two review tracks explicit. **Foundation refactoring** includes identified jobs, stable models, parameter adapters, confirmed tool outcomes, reliable persistence and callback-safe preview ownership. **Product changes** include proposal-based editing, candidate auditions, history, locks, macros, improved synthesis and richer presets. A structural extraction must not quietly change sound, preset interpretation or tool semantics. Each deliberate change needs its own specification, compatibility decision and acceptance evidence.
 
@@ -380,21 +366,21 @@ The following modules and types are **proposed**, not existing implementations. 
 | `src/render/offline.rs` | `RenderRequest`, `RenderedCandidate` | Deterministic candidate rendering outside the callback |
 | `src/storage` helpers | Versioned preset adapters and atomic writer | Migration and reliable configuration/preset persistence |
 
-Build concrete conversion functions between these boundaries. Keep runtime string lookup, JSON parsing and allocation outside DSP. Preserve separate AI feature payloads while sharing transport, cancellation and command mechanics, as specified by R3–R6 of the refactor plan.
+Build concrete conversion functions between these boundaries. Keep runtime string lookup, JSON parsing and allocation outside DSP. Preserve separate AI feature payloads while sharing transport, cancellation and command mechanics.
 
 ### 5.2 Strict Validation and Compatibility Adapters
 
-Consolidate the mappings currently repeated in [params.rs](../../src/params.rs), [bridge.rs](../../src/ai/bridge.rs), [tools.rs](../../src/ai/tools.rs) and [preset.rs](../../src/ai/preset.rs). The catalog should identify each canonical parameter, accepted alias, type, unit, range and host pointer adapter. Derive range descriptions from definitions where practical; retain independent contract fixtures so implementation and expected results are not generated from the same potentially incorrect catalog.
+Use the existing [parameter catalogue](../../src/parameter_access.rs) for the host, tool and preset mappings in [params.rs](../../src/params.rs), [bridge.rs](../../src/ai/bridge.rs), [tools.rs](../../src/ai/tools.rs) and [preset.rs](../../src/ai/preset.rs). The catalog should identify each canonical parameter, accepted alias, type, unit, range and host pointer adapter. Derive range descriptions from definitions where practical; retain independent contract fixtures so implementation and expected results are not generated from the same potentially incorrect catalog.
 
 Validate a complete command or candidate before its first side effect. Reject unknown names, unknown enum labels, nonfinite floats, overflow, missing required fields and malformed argument JSON. Preserve accepted aliases, numeric strings and existing numeric integer-rounding behavior, using checked conversions. Preserve documented clamping behavior for legacy control/preset adapters; generated candidates should receive explicit validation outcomes rather than relying on silent host normalization.
 
-The current enum parsers silently select defaults for unknown strings. Reject invalid tool input as the separately documented correction already called for by R3. Isolate any required legacy-preset fallback in the preset adapter rather than making it the general parser. Keep all flat serialized preset keys, missing-field defaults and schema-version handling during refactoring. A later richer preset format needs an explicit migration path.
+Keep all flat serialized preset keys, missing-field defaults and schema-version handling during refactoring. A later richer preset format needs an explicit migration path.
 
 Add validation for new macro routes: known destinations, finite amounts, supported curve types and bounded route counts. Compile routes into fixed-size DSP controls before publication. Do not permit JSON, provider output or user-edited files to create arbitrary work inside the audio callback.
 
 ### 5.3 Identified Jobs, Shared Workers and Stable Feature Models
 
-The chat and Audio Copy panels currently reuse cancellation flags and receive untagged completions; their models are also constructed inside disposable views. Implement R2 before adding longer matching and rendering jobs. Initialize chat, Audio Copy and their service dependencies at a stable editor scope. Tabs bind to existing models and retain transcript, input, clip, stems and progress when hidden.
+The editor owns the chat and Audio Copy models and their shared services. Tabs bind to existing models and retain transcript, input, clip, stems and progress when hidden.
 
 Each operation receives a fresh cancellation token and monotonically increasing `JobId`. Work derived from audio also carries `ClipGeneration`. Progress, errors, results and parameter commands include both identities where relevant. Validate identity at the mutation boundary as well as the presentation boundary. A late error must not clear a newer job's busy state, and a late proposal must not replace candidates for another clip.
 
@@ -424,7 +410,7 @@ Begin/Set/End gestures for multiple parameters remain sequential. A logical loca
 
 ### 5.6 Real-Time Preview Ownership and Candidate Auditions
 
-Implement the ownership correction in R1 before extending [playback.rs](../../src/audio_copy/playback.rs). Its samples, sample rate, cursor and play state are currently published separately. The refactor plan also records an isolated ArcSwap experiment demonstrating possible first-reader allocation and buffer-replacement deallocation; that is evidence about the mechanism, not a measured DAW failure.
+Extend the bounded command and retirement queues in [playback.rs](../../src/audio_copy/playback.rs) for candidate auditions.
 
 Publish samples, sample rate, channel count, generation and playback intent through a coherent preallocated handoff. The callback owns its cursor and consumes bounded commands at a defined boundary. Return retired buffers to a non-audio owner for destruction. Define command/retirement queue saturation behavior: retain ownership or defer replacement; never free the final large buffer owner in the callback as a fallback.
 
@@ -434,7 +420,7 @@ For candidate audition, render immutable buffers in workers. Synchronize the ref
 
 ### 5.7 Shared Engine Extraction and Rendering Parity
 
-[voice.rs](../../src/dsp/voice.rs) already contains reusable synthesis, but [lib.rs](../../src/lib.rs) owns voice orchestration, MIDI timing, output saturation and audition integration. Extract a host-independent engine containing the preallocated voice pool, note handling, reset, sample-rate behavior and common output stage. Leave plugin lifecycle and host buffers in the NIH-plug adapter.
+[voice.rs](../../src/dsp/voice.rs) already contains reusable synthesis, but [lib.rs](../../src/lib.rs) owns voice orchestration, MIDI timing, output saturation and audition integration. Extract a host-independent engine containing the preallocated voice pool, note handling, reset, sample-rate behavior and common output stage. Leave plugin lifecycle and host buffers in the Nice-plug adapter.
 
 Make frame construction an explicit adapter. The host source advances each smoother exactly once per sample; voices share the result. Preserve oscillator summation order, sample-offset events, voice stealing, velocity, unison control timing and keyboard/host-note independence during extraction. Do not rewrite oscillator/filter algorithms while moving ownership.
 
@@ -475,7 +461,7 @@ The first reference-matching release should turn **one isolated bass, lead, or p
 
 The current [local matcher](../../src/audio_copy/analyze.rs) is a useful fallback and seed generator. It chooses settings from a loud-region FFT and an RMS envelope, but it never renders the proposed patch to assess its sound. One minus spectral flatness is labeled harmonicity, although it does not reliably distinguish all periodic and noisy sources. The current release estimate depends on remaining clip padding rather than a known note-off. These are intentional algorithm improvements to address after the structural work.
 
-Follow [REFACTOR_PLAN.md](REFACTOR_PLAN.md) first: R1 establishes safe preview ownership, R2 establishes job identities and cancellation, R3/R4 establish validated parameter commands, and R7 moves analysis off the UI thread. Preserve current mono decoding, preview gain/resampling, local-match inheritance of untouched parameters, flat preset fields, host IDs, synthesis behavior, and saved-data defaults during those refactors. Add stereo preparation, new matching, improved resampling, and oscillator-quality changes in separate changes with independent acceptance criteria. Do not combine a mechanical engine extraction with an audible algorithm change.
+Preserve current mono decoding, preview gain/resampling, local-match inheritance of untouched parameters, flat preset fields, host IDs, synthesis behavior, and saved-data defaults during those refactors. Add stereo preparation, new matching, improved resampling, and oscillator-quality changes in separate changes with independent acceptance criteria. Do not combine a mechanical engine extraction with an audible algorithm change.
 
 The current uncommitted provider additions remain part of the implementation baseline. Saved host automation and presets must continue to load. Decide how later audible engine improvements affect existing sessions before shipping them: explicitly version processing behavior, offer a compatibility mode where justified, or document an intentional sound change. An engine-version cache key alone does not preserve old project sound.
 
@@ -503,7 +489,7 @@ Extract a renderer from [voice.rs](../../src/dsp/voice.rs) and [lib.rs](../../sr
 
 Introduce typed validated patch values independent of live GUI/host parameter objects. Keep [PresetData](../../src/ai/preset.rs) as a compatibility adapter rather than forcing saved JSON to adopt an internal DSP representation. Avoid string lookup inside rendering. Reset voice/filter/envelope state explicitly, schedule note-on/off at exact frames, and specify oscillator reset/randomness policy. Any future noise or random modulation must accept a deterministic seed for evaluation.
 
-Illustrative contracts, to finalize after R3/R4:
+Proposed renderer contracts:
 
 ```rust
 struct RenderSpec {
@@ -568,7 +554,7 @@ Cache target transforms and FFT plans outside real-time processing. Begin with e
 
 Return three meaningfully different usable candidates, preserving the closest candidate while selecting additional options that offer different body, attack, or movement. Choose diversity using descriptors and settings, then validate it with listening. Three near-identical local minima are a weak demonstration. Label differences only when measured or supported by the audible result.
 
-Build on the R1 ownership fix in [playback.rs](../../src/audio_copy/playback.rs). Pre-render reference and candidate buffers at the same audition sample rate, onset, duration, and transport position. Publish commands through the preallocated handoff; the audio callback owns its cursor. Return retired ownership to a non-audio thread. Do not assume replacing an ArcSwap buffer provides allocation/deallocation safety; REFACTOR_PLAN.md documents the gap.
+Build on the playback queues in [playback.rs](../../src/audio_copy/playback.rs). Pre-render reference and candidate buffers at the same audition sample rate, onset, duration, and transport position. Publish commands through the preallocated handoff; the audio callback owns its cursor. Return retired ownership to a non-audio thread.
 
 Add a click-free short crossfade, bounded active-region loudness matching, headroom, looping, restart, and immediate stop. A/B should switch sources, rather than sum the reference over a live instrument. Preserve stereo reference playback and disclose limited generated width until stereo synthesis exists. Improve nearest-sample resampling in a separate behavior change after ownership is verified.
 
@@ -614,7 +600,7 @@ Use the M4 and M5 budgets in Section 3: approximately 170–300 hours, or 17–3
 
 At ten hours per week, distinguish the early editing alpha from the packaged paid beta. Alpha sessions can begin as soon as proposals, Apply/Discard, history and locks work, without waiting for a finished library or macros. The paid beta includes dependable save/load, a small browser, curated factory content and basic performance controls after patch transactions and host-state persistence are reliable. Build richer learning features from the same verified diffs and auditions later. Expanded modulation and effects follow observed demand.
 
-The [refactoring plan](REFACTOR_PLAN.md#3-compatibility-requirements) preserves current sound, all 43 host parameter IDs, plugin identities, flat preset keys, configuration fields, provider behavior, and automation gestures. This roadmap introduces deliberate product extensions. Keep those extensions in separate changes with migrations and explicit acceptance criteria; do not silently include them in behavior-preserving cleanup. Preserve `CLAP_ID` and `VST3_CLASS_ID`, even while improving public branding. New macro IDs are additions, not replacements for existing automation.
+Preserve current sound, all 43 host parameter IDs, plugin identities, flat preset keys, configuration fields, provider behavior and automation gestures. This roadmap introduces deliberate product extensions. Keep those extensions in separate changes with migrations and explicit acceptance criteria; do not silently include them in behavior-preserving cleanup. Preserve `CLAP_ID` and `VST3_CLASS_ID`, even while improving public branding. New macro IDs are additions, not replacements for existing automation.
 
 ### 7.2 Preset repository and saved-state design
 
@@ -672,7 +658,7 @@ After the workflow earns repeat use, expand native build/test jobs to Windows an
 
 ### 8.2 Packaging and host verification
 
-Bundle explicitly from release artifacts with a locked dependency graph. The existing [xtask entry point](../../xtask/src/main.rs) delegates to NIH-plug's bundler; its pinned implementation forwards additional build arguments, including `--release` and `--locked`. Use:
+Bundle explicitly from release artifacts with a locked dependency graph. The existing [xtask entry point](../../xtask/src/main.rs) delegates to Nice-plug's bundler; its pinned implementation forwards additional build arguments, including `--release` and `--locked`. Use:
 
 ```sh
 cargo run --locked --package xtask --release -- bundle osc3-mcp-rust --release --locked
@@ -708,7 +694,7 @@ Before paid distribution, require no known critical audio/recall/automation defe
 
 Treat **$49 for the beta** and **$79–99 for a mature perpetual license** as hypotheses to test, not established market prices. Clarify included updates and charge separately for optional managed cloud only after observing real consumption. Measure conversion, refunds, repeated use, and support burden before changing price or expanding scope.
 
-Resolve the exact pinned dependency license inventory before distribution. [NIH-plug](https://github.com/robbert-vdh/nih-plug#licensing) still identifies its VST3 bindings as GPLv3; [GNU permits commercial sales](https://www.gnu.org/licenses/gpl-faq.en.html#DoesTheGPLAllowMoney) subject to those terms. [Steinberg's current SDK is MIT](https://steinbergmedia.github.io/vst3_dev_portal/pages/FAQ/Licensing.html), but that does not automatically relicense the third-party bindings already linked. Choose compliant paid open-source distribution or investigate a verified permissive replacement; changing the package license alone is insufficient. Track framework maintenance risk without making a rewrite a prerequisite.
+Review the licenses of the locked Nice-plug dependencies, VST3 bindings and bundled assets before distribution.
 
 Managed cloud should follow demonstrated demand for easier setup and measured economics. Add an optional backend behind the shared runner: authenticated jobs, idempotency keys, bounded queue/workers, per-job caps, usage ledger, credit reservation/settlement, cancellation, retries, and documented refunds. Keep provider credentials on the server and user tokens in OS storage. Explain upload/retention, use only the selected cropped reference, and retain source audio only for a stated necessary period.
 
@@ -820,7 +806,7 @@ For a paid beta, require no known critical sound-loss, project-recall, stale-mut
 
 ### 10.1 Use small, reviewable work packages
 
-The following tickets are proposed backlog items, not requests to publish issues or begin implementation automatically. Keep structural cleanup, defect correction and product behavior changes independently reviewable. Reconcile shared work with the R0–R10 tasks in [REFACTOR_PLAN.md](REFACTOR_PLAN.md).
+The following tickets are proposed backlog items, not requests to publish issues or begin implementation automatically. Keep structural cleanup, defect correction and product behavior changes independently reviewable.
 
 | ID | Work package | Dependency | Acceptance evidence |
 | --- | --- | --- | --- |
@@ -995,7 +981,6 @@ When time is limited, reduce supported breadth before weakening correctness or r
 
 This roadmap is based on the working tree reviewed on October 7, 2026, including existing provider/UI changes. Source links point to current files and can move as implementation proceeds.
 
-- [REFACTOR_PLAN.md](REFACTOR_PLAN.md): detailed compatibility-preserving refactoring, lifecycle and preview-ownership work.
 - [TESTING.md](../TESTING.md): regression coverage and current release smoke checks.
 - [src/lib.rs](../../src/lib.rs): live processing, current output stage, MIDI and plugin identity.
 - [src/params.rs](../../src/params.rs): host parameters and defaults.
@@ -1016,9 +1001,6 @@ The external product/license information was checked during the project review. 
 | [Synplant 2](https://soniccharge.com/synplant) | Local reference-audio-to-editable-patch functionality already exists; differentiation needs quality and workflow evidence |
 | [Vital](https://vital.audio/) | A capable full-feature synth is available free; ordinary synthesis breadth alone is a weak entry position |
 | [MicroMusic](https://micromusic.tech/) | Audio-to-presets for established synths is an existing competitive workflow |
-| [NIH-plug licensing](https://github.com/robbert-vdh/nih-plug#licensing) | Framework and VST3-binding licenses need separate treatment |
-| [Pinned VST3 binding manifest](https://github.com/robbert-vdh/vst3-sys/blob/b3ff4d775940f5b476b9d1cca02a90e07e1922a2/Cargo.toml) | Exact locked binding declares GPLv3 |
-| [GNU GPL commercial-sales FAQ](https://www.gnu.org/licenses/gpl-faq.en.html#DoesTheGPLAllowMoney) | Commercial sale is compatible with GPL obligations |
 | [Steinberg SDK licensing](https://steinbergmedia.github.io/vst3_dev_portal/pages/FAQ/Licensing.html) | Current upstream MIT license does not by itself relicense third-party bindings |
 | [YIN pitch-estimation research](https://pubmed.ncbi.nlm.nih.gov/12002874/) | Candidate starting method for periodic isolated-note pitch estimation |
 | [DDSP research](https://arxiv.org/abs/2001.04643) | Motivation for interpretable synthesis and multiscale spectral comparison |
