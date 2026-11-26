@@ -35,27 +35,23 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         font-weight: 700;
         width: 1s;
     }
-    .ac-btn {
+    .ac-btn, .ac-btn-primary {
         height: 26px;
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
         corner-radius: 4px;
-        color: #CBD5E1;
         font-size: 11px;
         padding-left: 12px;
         padding-right: 12px;
         alignment: center;
     }
+    .ac-btn {
+        background-color: #1C1C22;
+        border: 1px solid #2D2D34;
+        color: #CBD5E1;
+    }
     .ac-btn:hover { border-color: #6366F1; }
     .ac-btn-primary {
-        height: 26px;
         background-color: #6366F1;
-        corner-radius: 4px;
         color: #F8FAFC;
-        font-size: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
-        alignment: center;
     }
     .ac-btn-primary:hover { background-color: #818CF8; }
     .ac-engine {
@@ -89,63 +85,41 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         padding-right: 4px;
     }
     .ac-stemlabel { color: #E5E7EB; font-size: 11px; width: 1s; }
-    .ac-smallbtn {
+    .ac-smallbtn, .ac-smallbtn-primary {
         height: 22px;
-        background-color: #1C1C22;
-        border: 1px solid #2D2D34;
         corner-radius: 4px;
-        color: #CBD5E1;
         font-size: 10px;
         padding-left: 8px;
         padding-right: 8px;
         alignment: center;
     }
+    .ac-smallbtn {
+        background-color: #1C1C22;
+        border: 1px solid #2D2D34;
+        color: #CBD5E1;
+    }
     .ac-smallbtn:hover { border-color: #6366F1; }
     .ac-smallbtn-primary {
-        height: 22px;
         background-color: #6366F1;
-        corner-radius: 4px;
         color: #F8FAFC;
-        font-size: 10px;
-        padding-left: 8px;
-        padding-right: 8px;
-        alignment: center;
     }
     .ac-smallbtn-primary:hover { background-color: #818CF8; }
 "#;
 
-/// A list-friendly view of a stem (the heavy samples live in `stems_full`).
-#[derive(Clone, Data)]
-pub struct StemView {
-    pub label: String,
-    pub index: usize,
-}
-
 pub enum AudioCopyEvent {
     PickFile,
     ClipLoaded(JobTicket, Clip),
-    LoadFailed(JobTicket, String),
     SetEngineMl(bool),
     Separate,
-    StemsReady(JobTicket, Vec<Stem>, Option<String>),
-    SeparateFailed(JobTicket, String),
+    StemsReady(JobTicket, Arc<[Stem]>, Option<String>),
     Play(ClipGeneration, usize),
     StopPlayback,
     MatchLocal(ClipGeneration, usize),
     MatchAi(ClipGeneration, usize),
-    MatchDone(JobTicket, String),
+    JobDone(JobTicket, String),
     Command(Arc<tools::CommandRequest>),
     CancelTask,
     Status(JobTicket, String),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Operation {
-    Idle,
-    Loading,
-    Separating,
-    LocalMatching,
-    AiMatching,
 }
 
 #[derive(Lens)]
@@ -155,14 +129,11 @@ pub struct AudioCopyState {
     services: Arc<EditorServices>,
     jobs: JobOwner,
     generation: ClipGeneration,
-    operation: Operation,
     status: String,
     clip_info: String,
     use_ml: bool,
-    busy: bool,
-    stems: Vec<StemView>,
+    stems: Arc<[Stem]>,
     clip: Option<Clip>,
-    stems_full: Vec<Stem>,
 }
 
 impl AudioCopyState {
@@ -177,187 +148,238 @@ impl AudioCopyState {
             services,
             jobs: JobOwner::default(),
             generation: ClipGeneration::fresh(),
-            operation: Operation::Idle,
             status: "Upload an audio clip to begin.".into(),
             clip_info: String::new(),
             use_ml: false,
-            busy: false,
-            stems: Vec::new(),
+            stems: Arc::default(),
             clip: None,
-            stems_full: Vec::new(),
         }
     }
-    fn begin(&mut self, operation: Operation) -> JobTicket {
-        self.operation = operation;
-        self.busy = true;
+
+    fn cancel(&mut self) {
+        self.jobs.cancel();
+        self.preview.stop_and_clear();
+    }
+
+    fn begin(&mut self) -> JobTicket {
         self.jobs.start(Some(self.generation))
     }
-    fn finish(&mut self, ticket: &JobTicket) -> bool {
-        if !self.jobs.finish(ticket) {
-            return false;
+
+    fn pick_file(&mut self, cx: &mut EventContext) {
+        self.cancel();
+        self.generation = ClipGeneration::fresh();
+        self.stems = Arc::default();
+        let Some(permit) = self.services.file_pickers.try_acquire() else {
+            self.status =
+                "Audio file dialogs are already open. Dismiss one before uploading again.".into();
+            return;
+        };
+        let pick_file = self.services.pick_audio.clone();
+        let cpu_workers = self.services.cpu_workers;
+        let ticket = self.begin();
+        self.status = "Choose an audio file…".into();
+        cx.spawn(move |proxy| {
+            let picked = pick_file();
+            drop(permit);
+            if !ticket.is_current() {
+                return;
+            }
+            let Some(path) = picked else {
+                let _ = proxy.emit(AudioCopyEvent::JobDone(ticket, "Upload cancelled.".into()));
+                return;
+            };
+            let Some(_cpu_permit) = cpu_workers.try_acquire() else {
+                let _ = proxy.emit(AudioCopyEvent::JobDone(
+                    ticket,
+                    "Audio workers are busy. Try uploading after processing finishes.".into(),
+                ));
+                return;
+            };
+
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let stopped = || ticket.stopped_by(deadline);
+            let event = match super::decode::load_clip_cancellable(&path, &stopped) {
+                Ok(clip) => AudioCopyEvent::ClipLoaded(ticket, clip),
+                Err(e) => AudioCopyEvent::JobDone(ticket, format!("Couldn't load: {e}")),
+            };
+            let _ = proxy.emit(event);
+        });
+    }
+
+    fn separate(&mut self, cx: &mut EventContext) {
+        if self.jobs.is_active() {
+            return;
         }
-        self.busy = false;
-        self.operation = Operation::Idle;
-        true
+        let Some(clip) = self.clip.clone() else {
+            self.status = "Upload a clip first.".into();
+            return;
+        };
+        let Some(permit) = self.services.cpu_workers.try_acquire() else {
+            self.status = "Audio workers are busy. Try again after processing finishes.".into();
+            return;
+        };
+        let engine = if self.use_ml { Engine::Ml } else { Engine::Dsp };
+        let ticket = self.begin();
+        self.status = "Separating…".into();
+        cx.spawn(move |proxy| {
+            let _permit = permit;
+            let deadline = Instant::now() + Duration::from_secs(120);
+            let stopped = || ticket.stopped_by(deadline);
+            let event = match separate::separate_cancellable(engine, &clip, &stopped) {
+                Ok((stems, note)) => AudioCopyEvent::StemsReady(ticket, stems.into(), note),
+                Err(e) => AudioCopyEvent::JobDone(ticket, format!("Separation failed: {e}")),
+            };
+            let _ = proxy.emit(event);
+        });
+    }
+
+    fn match_local(&mut self, cx: &mut EventContext, stem: Stem, rt: Arc<tokio::runtime::Runtime>) {
+        let Some(permit) = self.services.cpu_workers.try_acquire() else {
+            self.status = "Audio workers are busy. Try again after processing finishes.".into();
+            return;
+        };
+        let base = PresetData::capture(&self.params);
+        let params = self.params.clone();
+        let ticket = self.begin();
+        self.status = format!("Matching \"{}\" locally…", stem.label);
+        cx.spawn(move |proxy| {
+            let _permit = permit;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let stopped = || ticket.stopped_by(deadline);
+            let msg = match analyze::match_local_snapshot(&stem, base, &stopped) {
+                Ok(preset) => {
+                    let result = rt.block_on(tools::apply_preset(proxy, &params, &preset, &ticket, CommandTarget::AudioCopy));
+                    match result["status"].as_str() {
+                        Some("applied") => format!("Matched \"{}\" locally — see the other tabs.", stem.label),
+                        Some("timed_out") => "Match queued, but the host has not confirmed it. Check the controls before retrying.".into(),
+                        Some("cancelled") => "Stopped.".into(),
+                        _ => format!("Local match failed: {}", result["error"].as_str().unwrap_or("command could not be applied")),
+                    }
+                }
+                Err(e) => e,
+            };
+            let _ = proxy.emit(AudioCopyEvent::JobDone(ticket, msg));
+        });
+    }
+
+    fn match_ai(&mut self, cx: &mut EventContext, stem: Stem, rt: Arc<tokio::runtime::Runtime>) {
+        let cfg = (self.services.load_config)();
+        if let Some(error) = cfg.readiness_error() {
+            self.status = error;
+            return;
+        }
+        let Some(permit) = self.services.network_workers.try_acquire() else {
+            self.status = "AI workers are busy. Try again after a request finishes.".into();
+            return;
+        };
+        let ticket = self.begin();
+        self.status = format!("Asking the AI to match \"{}\"…", stem.label);
+        let params = self.params.clone();
+        let services = self.services.clone();
+        cx.spawn(move |proxy| {
+            let _permit = permit;
+            rt.block_on(cloud::match_cloud(
+                proxy,
+                &params,
+                &cfg,
+                &stem,
+                ticket,
+                &services.client,
+            ));
+        });
     }
 }
 
 impl Drop for AudioCopyState {
     fn drop(&mut self) {
-        self.jobs.cancel();
-        self.preview.stop_and_clear();
+        self.cancel();
     }
 }
 
 impl Model for AudioCopyState {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|ev: &AudioCopyEvent, _meta| match ev {
-            AudioCopyEvent::PickFile => {
-                self.jobs.cancel();
-                self.busy = false;
-                self.operation = Operation::Idle;
-                self.preview.stop_and_clear();
-                self.generation = ClipGeneration::fresh();
-                self.stems.clear();
-                self.stems_full.clear();
-                let Some(permit) = self.services.file_pickers.try_acquire() else {
-                    self.status = "Audio file dialogs are already open. Dismiss one before uploading again.".into();
-                    return;
-                };
-                let pick_file = self.services.pick_audio.clone();
-                let cpu_workers = self.services.cpu_workers;
-                let ticket = self.begin(Operation::Loading);
-                self.status = "Choose an audio file…".into();
-                cx.spawn(move |proxy| {
-                    let picker_permit = permit;
-                    let picked = pick_file();
-                    drop(picker_permit);
-                    if !ticket.is_current() { return; }
-                    let Some(path) = picked else {
-                        let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, "Upload cancelled.".into()));
-                        return;
-                    };
-                    let Some(cpu_permit) = cpu_workers.try_acquire() else {
-                        let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, "Audio workers are busy. Try uploading after processing finishes.".into()));
-                        return;
-                    };
-                    let _cpu_permit = cpu_permit;
-                    let deadline = Instant::now() + Duration::from_secs(60);
-                    let stopped = || ticket.stopped_by(deadline);
-                    match super::decode::load_clip_cancellable(&path, &stopped) {
-                        Ok(clip) => { let _ = proxy.emit(AudioCopyEvent::ClipLoaded(ticket, clip)); }
-                        Err(e) => { let _ = proxy.emit(AudioCopyEvent::LoadFailed(ticket, format!("Couldn't load: {e}"))); }
-                    }
-                });
-            }
+            AudioCopyEvent::PickFile => self.pick_file(cx),
             AudioCopyEvent::ClipLoaded(ticket, clip) => {
-                if !self.finish(ticket) { return; }
-                self.clip_info = format!("{} · {:.1}s · {} Hz", clip.name, clip.duration_secs, clip.sample_rate);
+                if !self.jobs.finish(ticket) {
+                    return;
+                }
+                self.clip_info = format!(
+                    "{} · {:.1}s · {} Hz",
+                    clip.name, clip.duration_secs, clip.sample_rate
+                );
                 self.clip = Some(clip.clone());
-                self.stems.clear(); self.stems_full.clear();
+                self.stems = Arc::default();
                 self.status = "Loaded. Click Separate to isolate the elements.".into();
             }
             AudioCopyEvent::SetEngineMl(b) => self.use_ml = *b,
-            AudioCopyEvent::Separate => {
-                if self.busy { return; }
-                let Some(clip) = self.clip.clone() else { self.status = "Upload a clip first.".into(); return; };
-                let Some(permit) = self.services.cpu_workers.try_acquire() else {
-                    self.status = "Audio workers are busy. Try again after processing finishes.".into(); return;
-                };
-                let engine = if self.use_ml { Engine::Ml } else { Engine::Dsp };
-                let ticket = self.begin(Operation::Separating);
-                self.status = "Separating…".into();
-                cx.spawn(move |proxy| {
-                    let _permit = permit;
-                    let deadline = Instant::now() + Duration::from_secs(120);
-                    let stopped = || ticket.stopped_by(deadline);
-                    match separate::separate_cancellable(engine, &clip, &stopped) {
-                        Ok((stems, note)) => { let _ = proxy.emit(AudioCopyEvent::StemsReady(ticket, stems, note)); }
-                        Err(e) => { let _ = proxy.emit(AudioCopyEvent::SeparateFailed(ticket, e)); }
-                    }
-                });
-            }
+            AudioCopyEvent::Separate => self.separate(cx),
             AudioCopyEvent::StemsReady(ticket, stems, note) => {
-                if !self.finish(ticket) { return; }
-                self.stems = stems.iter().enumerate().map(|(index, s)| StemView { label: s.label.clone(), index }).collect();
-                self.stems_full = stems.clone();
+                if !self.jobs.finish(ticket) {
+                    return;
+                }
+                self.stems = stems.clone();
                 self.status = match note {
                     Some(n) => format!("Found {} stems. {n}", stems.len()),
                     None => format!("Found {} stems. Play one, then Match it.", stems.len()),
                 };
             }
-            AudioCopyEvent::SeparateFailed(ticket, error) => {
-                if self.finish(ticket) { self.status = format!("Separation failed: {error}"); }
-            }
             AudioCopyEvent::Play(source, i) => {
-                if *source != self.generation { return; }
-                if let Some(stem) = self.stems_full.get(*i) {
-                    self.status = match self.preview.audition(stem.samples.clone(), stem.sample_rate) {
+                if *source != self.generation {
+                    return;
+                }
+                if let Some(stem) = self.stems.get(*i) {
+                    self.status = match self
+                        .preview
+                        .audition(stem.samples.clone(), stem.sample_rate)
+                    {
                         Ok(_) => format!("▶ {}", stem.label),
                         Err(_) => "Preview commands are busy. Try Play again.".into(),
                     };
                 }
             }
             AudioCopyEvent::StopPlayback => {
-                if self.preview.stop().is_err() { self.status = "Preview commands are busy. Try Stop again.".into(); }
+                if self.preview.stop().is_err() {
+                    self.status = "Preview commands are busy. Try Stop again.".into();
+                }
             }
-            AudioCopyEvent::MatchLocal(source, i) => {
-                if self.busy || *source != self.generation { return; }
-                let Some(stem) = self.stems_full.get(*i).cloned() else { return; };
-                let Some(rt) = self.services.runtime.clone() else { self.status = "Async runtime unavailable.".into(); return; };
-                let Some(permit) = self.services.cpu_workers.try_acquire() else { self.status = "Audio workers are busy. Try again after processing finishes.".into(); return; };
-                let base = PresetData::capture(&self.params);
-                let params = self.params.clone();
-                let ticket = self.begin(Operation::LocalMatching);
-                self.status = format!("Matching \"{}\" locally…", stem.label);
-                cx.spawn(move |proxy| {
-                    let _permit = permit;
-                    let deadline = Instant::now() + Duration::from_secs(60);
-                    let stopped = || ticket.stopped_by(deadline);
-                    let msg = match analyze::match_local_snapshot(&stem, base, &stopped) {
-                        Ok(preset) => {
-                            let result = rt.block_on(tools::apply_preset(proxy, &params, &preset, &ticket, CommandTarget::AudioCopy));
-                            match result["status"].as_str() {
-                                Some("applied") => format!("Matched \"{}\" locally — see the other tabs.", stem.label),
-                                Some("timed_out") => "Match queued, but the host has not confirmed it. Check the controls before retrying.".into(),
-                                Some("cancelled") => "Stopped.".into(),
-                                _ => format!("Local match failed: {}", result["error"].as_str().unwrap_or("command could not be applied")),
-                            }
-                        }
-                        Err(e) => e,
-                    };
-                    let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket, msg));
-                });
-            }
-            AudioCopyEvent::MatchAi(source, i) => {
-                if self.busy || *source != self.generation { return; }
-                let Some(stem) = self.stems_full.get(*i).cloned() else { return; };
-                let Some(rt) = self.services.runtime.clone() else { self.status = "Async runtime unavailable.".into(); return; };
-                let cfg = (self.services.load_config)();
-                if let Some(error) = cfg.readiness_error() { self.status = error; return; }
-                let Some(permit) = self.services.network_workers.try_acquire() else { self.status = "AI workers are busy. Try again after a request finishes.".into(); return; };
-                let ticket = self.begin(Operation::AiMatching);
-                self.status = format!("Asking the AI to match \"{}\"…", stem.label);
-                let params = self.params.clone();
-                let services = self.services.clone();
-                cx.spawn(move |proxy| {
-                    let _permit = permit;
-                    rt.block_on(cloud::match_cloud(proxy, &params, &cfg, &stem, ticket, &services.client));
-                });
+            AudioCopyEvent::MatchLocal(source, index) | AudioCopyEvent::MatchAi(source, index) => {
+                if self.jobs.is_active() || *source != self.generation {
+                    return;
+                }
+                let Some(stem) = self.stems.get(*index).cloned() else {
+                    return;
+                };
+                let Some(runtime) = self.services.runtime.clone() else {
+                    self.status = "Async runtime unavailable.".into();
+                    return;
+                };
+                if matches!(ev, AudioCopyEvent::MatchLocal(..)) {
+                    self.match_local(cx, stem, runtime);
+                } else {
+                    self.match_ai(cx, stem, runtime);
+                }
             }
             AudioCopyEvent::Command(request) => {
-                if self.jobs.accepts(&request.ticket) { request.handle_ui(cx, &self.params); }
-                else { request.reject(); }
+                if self.jobs.accepts(&request.ticket) {
+                    request.handle_ui(cx, &self.params);
+                } else {
+                    request.reject();
+                }
             }
-            AudioCopyEvent::MatchDone(ticket, msg) | AudioCopyEvent::LoadFailed(ticket, msg) => {
-                if self.finish(ticket) { self.status = msg.clone(); }
+            AudioCopyEvent::JobDone(ticket, msg) => {
+                if self.jobs.finish(ticket) {
+                    self.status = msg.clone();
+                }
             }
             AudioCopyEvent::Status(ticket, msg) => {
-                if self.jobs.accepts(ticket) { self.status = msg.clone(); }
+                if self.jobs.accepts(ticket) {
+                    self.status = msg.clone();
+                }
             }
             AudioCopyEvent::CancelTask => {
-                self.jobs.cancel(); self.busy = false; self.operation = Operation::Idle;
-                self.preview.stop_and_clear(); self.status = "Stopped.".into();
+                self.cancel();
+                self.status = "Stopped.".into();
             }
         });
     }
@@ -396,13 +418,17 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 .on_press(|cx| cx.emit(AudioCopyEvent::Separate))
                 .class("ac-btn-primary");
 
-            Binding::new(cx, AudioCopyState::busy, |cx, busy| {
-                if busy.get(cx) {
-                    Button::new(cx, |cx| Label::new(cx, "Cancel"))
-                        .on_press(|cx| cx.emit(AudioCopyEvent::CancelTask))
-                        .class("ac-btn");
-                }
-            });
+            Binding::new(
+                cx,
+                AudioCopyState::jobs.map(JobOwner::is_active),
+                |cx, busy| {
+                    if busy.get(cx) {
+                        Button::new(cx, |cx| Label::new(cx, "Cancel"))
+                            .on_press(|cx| cx.emit(AudioCopyEvent::CancelTask))
+                            .class("ac-btn");
+                    }
+                },
+            );
         })
         .class("ac-row");
 
@@ -444,6 +470,7 @@ pub fn audio_copy_panel(cx: &mut Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn state() -> AudioCopyState {
         AudioCopyState::new(
             Arc::new(SineParams::default()),
@@ -451,6 +478,7 @@ mod tests {
             Arc::new(EditorServices::default()),
         )
     }
+
     fn change(state: &mut AudioCopyState, event: AudioCopyEvent) {
         let mut context = Context::new();
         state.event(&mut EventContext::new(&mut context), &mut Event::new(event));
@@ -472,6 +500,7 @@ mod tests {
         }
     }
     #[test]
+
     fn missing_clip_and_unknown_stems_leave_audio_copy_idle() {
         let mut state = state();
         change(&mut state, AudioCopyEvent::Separate);
@@ -483,75 +512,74 @@ mod tests {
         ] {
             change(&mut state, event);
         }
-        assert!(!state.busy);
+        assert!(!state.jobs.is_active());
     }
     #[test]
+
     fn replacing_upload_rejects_reverse_completion_and_previous_stem_commands() {
         let mut state = state();
         let old_source = state.generation;
-        let old = state.begin(Operation::Separating);
+        let old = state.begin();
         state.generation = ClipGeneration::fresh();
-        let upload = state.begin(Operation::Loading);
+        let upload = state.begin();
         change(
             &mut state,
             AudioCopyEvent::ClipLoaded(upload, clip("new.wav")),
         );
-        let current = state.begin(Operation::Separating);
+        let current = state.begin();
         change(
             &mut state,
-            AudioCopyEvent::StemsReady(old.clone(), vec![stem()], None),
+            AudioCopyEvent::StemsReady(old.clone(), Arc::from([stem()]), None),
         );
         change(
             &mut state,
-            AudioCopyEvent::SeparateFailed(old.clone(), "old failure".into()),
+            AudioCopyEvent::JobDone(old.clone(), "old failure".into()),
         );
         change(&mut state, AudioCopyEvent::Status(old, "stale".into()));
-        assert!(state.busy);
-        assert!(state.stems_full.is_empty());
+        assert!(state.jobs.is_active());
+        assert!(state.stems.is_empty());
         assert!(state.clip_info.contains("new.wav"));
         change(
             &mut state,
-            AudioCopyEvent::StemsReady(current, vec![stem()], None),
+            AudioCopyEvent::StemsReady(current, Arc::from([stem()]), None),
         );
-        assert!(!state.busy);
+        assert!(!state.jobs.is_active());
         let status = state.status.clone();
         change(&mut state, AudioCopyEvent::Play(old_source, 0));
         change(&mut state, AudioCopyEvent::MatchLocal(old_source, 0));
         assert_eq!(state.status, status);
     }
     #[test]
+
     fn cancel_restart_rejects_old_match_completion_and_closing_cancels() {
         let mut state = state();
-        let old = state.begin(Operation::AiMatching);
+        let old = state.begin();
         change(&mut state, AudioCopyEvent::CancelTask);
-        let current = state.begin(Operation::LocalMatching);
-        change(&mut state, AudioCopyEvent::MatchDone(old, "stale".into()));
-        assert!(state.busy);
+        let current = state.begin();
+        change(&mut state, AudioCopyEvent::JobDone(old, "stale".into()));
+        assert!(state.jobs.is_active());
         change(
             &mut state,
             AudioCopyEvent::Status(current.clone(), "progress".into()),
         );
-        assert!(state.busy && current.is_current());
+        assert!(state.jobs.is_active() && current.is_current());
         change(
             &mut state,
-            AudioCopyEvent::MatchDone(current.clone(), "done".into()),
+            AudioCopyEvent::JobDone(current.clone(), "done".into()),
         );
-        assert!(!state.busy);
-        let pending = state.begin(Operation::Separating);
+        assert!(!state.jobs.is_active());
+        let pending = state.begin();
         drop(state);
         assert!(!pending.is_current());
     }
     #[test]
+
     fn disposable_tab_views_preserve_root_model_and_valid_work_until_editor_close() {
         let mut context = Context::new();
         let mut state = state();
         state.clip = Some(clip("kept.wav"));
-        state.stems_full = vec![stem()];
-        state.stems = vec![StemView {
-            label: "Bass".into(),
-            index: 0,
-        }];
-        let pending = state.begin(Operation::Separating);
+        state.stems = Arc::from([stem()]);
+        let pending = state.begin();
         state.build(&mut context);
         // Vizia's backend normally registers this window before view removal.
         context.windows.insert(Entity::root(), Default::default());
@@ -559,15 +587,15 @@ mod tests {
         context.with_current(first, |cx| {
             let visible = cx.data::<AudioCopyState>().unwrap();
             assert_eq!(visible.clip.as_ref().unwrap().name, "kept.wav");
-            assert!(visible.busy);
+            assert!(visible.jobs.is_active());
         });
         context.remove(first);
         let second = VStack::new(&mut context, audio_copy_panel).entity();
         context.remove(second);
         let retained = context.data::<AudioCopyState>().unwrap();
         assert_eq!(retained.clip.as_ref().unwrap().name, "kept.wav");
-        assert_eq!(retained.stems_full.len(), 1);
-        assert!(retained.busy && pending.is_current());
+        assert_eq!(retained.stems.len(), 1);
+        assert!(retained.jobs.is_active() && pending.is_current());
         drop(context);
         assert!(!pending.is_current());
     }

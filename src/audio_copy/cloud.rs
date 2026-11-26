@@ -37,7 +37,7 @@ fn system_prompt() -> &'static str {
     )
 }
 
-/// Run the AI match for `stem`. Always ends by emitting `MatchDone` so the UI
+/// Run the AI match for `stem`. Always ends by emitting `JobDone` so the UI
 /// clears its busy state. Obsolete operations exit without publishing results.
 pub async fn match_cloud(
     proxy: &mut ContextProxy,
@@ -51,7 +51,7 @@ pub async fn match_cloud(
         return;
     }
     if let Some(err) = cfg.readiness_error() {
-        let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), err));
+        let _ = proxy.emit(AudioCopyEvent::JobDone(ticket.clone(), err));
         return;
     }
 
@@ -59,7 +59,7 @@ pub async fn match_cloud(
         || stem.samples.len() > stem.sample_rate as usize * 30
         || stem.samples.iter().any(|sample| !sample.is_finite())
     {
-        let _ = proxy.emit(AudioCopyEvent::MatchDone(
+        let _ = proxy.emit(AudioCopyEvent::JobDone(
             ticket.clone(),
             "Audio input must be finite, have a valid sample rate, and be at most 30 seconds"
                 .into(),
@@ -97,7 +97,7 @@ pub async fn match_cloud(
             Err(error) if ticket.is_current() => error,
             Ok(Completion::Cancelled) | Err(_) => return,
         };
-    let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket, reply));
+    let _ = proxy.emit(AudioCopyEvent::JobDone(ticket, reply));
 }
 
 /// Encode a mono `f32` buffer to a 16-bit PCM WAV byte vector, resampling to

@@ -71,7 +71,7 @@ fn missing_key_emits_match_done_without_sending_audio() {
     assert_eq!(events.len(), 1);
     let mut done = false;
     events[0].map(|event: &AudioCopyEvent, _| {
-        if let AudioCopyEvent::MatchDone(_, text) = event {
+        if let AudioCopyEvent::JobDone(_, text) = event {
             done = text.contains("API key");
         }
     });
@@ -124,7 +124,7 @@ fn cloud_match_uploads_wav_executes_tool_and_finishes() {
     let mut writes = 0;
     for event in events.0.lock().unwrap().iter_mut() {
         event.map(|event: &AudioCopyEvent, _| {
-            if let AudioCopyEvent::MatchDone(_, text) = event {
+            if let AudioCopyEvent::JobDone(_, text) = event {
                 done.push(text.clone());
             }
         });
@@ -176,7 +176,7 @@ fn cloud_matching_preserves_six_round_cap_and_feature_completion() {
     let mut completion = Vec::new();
     for event in events.0.lock().unwrap().iter_mut() {
         event.map(|event: &AudioCopyEvent, _| {
-            if let AudioCopyEvent::MatchDone(_, text) = event {
+            if let AudioCopyEvent::JobDone(_, text) = event {
                 completion.push(text.clone());
             }
         });
@@ -213,8 +213,9 @@ fn invalid_audio_and_cancelled_jobs_emit_no_upload_or_parameter_command() {
         let mut captured = events.0.lock().unwrap();
         assert_eq!(captured.len(), 1);
         let mut rejected = false;
-        captured[0].map(|event:&AudioCopyEvent,_| {
-            rejected = matches!(event,AudioCopyEvent::MatchDone(_,text) if text.contains("Audio input"));
+        captured[0].map(|event: &AudioCopyEvent, _| {
+            rejected =
+                matches!(event,AudioCopyEvent::JobDone(_,text) if text.contains("Audio input"));
         });
         assert!(rejected);
     }

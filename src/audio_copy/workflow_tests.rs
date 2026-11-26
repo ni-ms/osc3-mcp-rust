@@ -31,17 +31,17 @@ fn upload_reports_dismissal_missing_file_and_busy_workers() {
         ..Default::default()
     });
     events.send(&mut state, AudioCopyEvent::PickFile);
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert_eq!(state.status, "Upload cancelled.");
     let dir = TempDir::new();
     let missing = dir.0.join("missing.wav");
     Arc::get_mut(&mut state.services).unwrap().pick_audio = Arc::new(move || Some(missing.clone()));
     events.send(&mut state, AudioCopyEvent::PickFile);
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert!(state.status.contains("Couldn't load"));
     Arc::get_mut(&mut state.services).unwrap().cpu_workers = &UNAVAILABLE;
     events.send(&mut state, AudioCopyEvent::PickFile);
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert!(state.status.contains("Audio workers are busy"));
     Arc::get_mut(&mut state.services).unwrap().file_pickers = &UNAVAILABLE;
     events.send(&mut state, AudioCopyEvent::PickFile);
@@ -56,13 +56,13 @@ fn separation_reports_stems_fallback_and_invalid_audio() {
         events.send(&mut state, AudioCopyEvent::SetEngineMl(ml));
         events.send(&mut state, AudioCopyEvent::Separate);
         events.send(&mut state, AudioCopyEvent::Separate);
-        events.until(&mut state, |s| !s.busy);
+        events.until(&mut state, |s| !s.jobs.is_active());
         assert!(state.status.starts_with("Found"));
         assert!(!state.stems.is_empty());
     }
     state.clip.as_mut().unwrap().sample_rate = 0;
     events.send(&mut state, AudioCopyEvent::Separate);
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert!(state.status.starts_with("Separation failed"));
     Arc::get_mut(&mut state.services).unwrap().cpu_workers = &UNAVAILABLE;
     events.send(&mut state, AudioCopyEvent::Separate);
@@ -75,7 +75,7 @@ fn matching_validates_source_runtime_credentials_and_capacity() {
         load_config: Arc::new(AiConfig::default),
         ..Default::default()
     });
-    state.stems_full.push(stem());
+    state.stems = Arc::from([stem()]);
     let source = state.generation;
     let stale = ClipGeneration::fresh();
     for ev in [
@@ -83,9 +83,9 @@ fn matching_validates_source_runtime_credentials_and_capacity() {
         AudioCopyEvent::MatchLocal(stale, 0),
     ] {
         events.send(&mut state, ev);
-        assert!(!state.busy);
+        assert!(!state.jobs.is_active());
     }
-    state.busy = true;
+    state.begin();
     for ev in [
         AudioCopyEvent::MatchAi(source, 0),
         AudioCopyEvent::MatchLocal(source, 0),
@@ -93,7 +93,7 @@ fn matching_validates_source_runtime_credentials_and_capacity() {
         events.send(&mut state, ev);
         assert_eq!(state.status, "Upload an audio clip to begin.");
     }
-    state.busy = false;
+    state.jobs.cancel();
     events.send(&mut state, AudioCopyEvent::MatchAi(source, 0));
     assert!(state.status.contains("API key"));
     let services = Arc::get_mut(&mut state.services).unwrap();
@@ -133,11 +133,11 @@ fn cloud_matching_completes_with_a_named_reply_when_provider_returns_empty_text(
         }),
         ..Default::default()
     });
-    state.stems_full.push(stem());
+    state.stems = Arc::from([stem()]);
     let source = state.generation;
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::MatchAi(source, 0));
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert_eq!(state.status, "Matched \"Bass\".");
     assert_eq!(server.join().unwrap().len(), 1);
 }
@@ -145,11 +145,11 @@ fn cloud_matching_completes_with_a_named_reply_when_provider_returns_empty_text(
 #[test]
 fn local_match_reports_unconfirmed_host_writes() {
     let mut state = model(Default::default());
-    state.stems_full.push(stem());
+    state.stems = Arc::from([stem()]);
     let generation = state.generation;
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::MatchLocal(generation, 0));
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert!(
         state.status.contains("host has not confirmed"),
         "{}",
@@ -162,7 +162,7 @@ fn preview_reports_saturation_and_ignores_missing_stems() {
     let (preview, _playback) = PreviewPlayer::channel();
     let mut state = model(Default::default());
     state.preview = preview;
-    state.stems_full.push(stem());
+    state.stems = Arc::from([stem()]);
     let source = state.generation;
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::Play(source, 1));
@@ -184,7 +184,9 @@ fn audio_copy_panel_offers_cancellation_only_while_busy() {
     for busy in [false, true] {
         let mut cx = Context::new();
         let mut state = model(Default::default());
-        state.busy = busy;
+        if busy {
+            state.begin();
+        }
         state.build(&mut cx);
         audio_copy_panel(&mut cx);
         assert_eq!(
@@ -199,8 +201,8 @@ fn audio_copy_panel_offers_cancellation_only_while_busy() {
 #[test]
 fn replaced_clip_rejects_its_commands_and_late_decode_results() {
     let mut state = model(Default::default());
-    let old = state.begin(Operation::Loading);
-    let current = state.begin(Operation::Loading);
+    let old = state.begin();
+    let current = state.begin();
     let mut events = WorkerEvents::new();
     let (request, reply) = tools::CommandRequest::new(&old, vec![]);
     events.send(&mut state, AudioCopyEvent::Command(request));
@@ -231,7 +233,7 @@ fn upload_decodes_the_selected_wav_and_displays_its_metadata() {
     });
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::PickFile);
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert_eq!(state.clip_info, "sine.wav · 0.1s · 16000 Hz");
     assert_eq!(state.clip.as_ref().unwrap().samples[0], 0.5);
 }
@@ -270,11 +272,11 @@ fn cloud_matching_clears_busy_state_and_shows_provider_error() {
         }),
         ..Default::default()
     });
-    state.stems_full.push(stem());
+    state.stems = Arc::from([stem()]);
     let source = state.generation;
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::MatchAi(source, 0));
-    events.until(&mut state, |s| !s.busy);
+    events.until(&mut state, |s| !s.jobs.is_active());
     assert!(state.status.contains("Rate limited"));
     assert!(state.status.contains("quota reached"));
     assert_eq!(server.join().unwrap().len(), 1);

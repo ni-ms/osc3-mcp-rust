@@ -80,6 +80,10 @@ impl Default for JobOwner {
 }
 
 impl JobOwner {
+    pub fn is_active(&self) -> bool {
+        self.current.is_some()
+    }
+
     pub fn start(&mut self, source: Option<ClipGeneration>) -> JobTicket {
         self.cancel();
         let ticket = JobTicket {
