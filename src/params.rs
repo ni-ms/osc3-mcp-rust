@@ -1,16 +1,17 @@
 //! Plugin parameters — the single source of truth for all knob values.
 //!
-//! `nih_plug` stores each parameter's value in atomics, so `Arc<SineParams>` is
+//! `nice_plug` stores each parameter's value in atomics, so `Arc<SineParams>` is
 //! shared lock-free between the GUI thread and the audio thread. The three
 //! oscillators share one `OscillatorParams` definition via `#[nested]`.
 
-use nih_plug::prelude::*;
+use nice_plug::prelude::*;
 use std::sync::Arc;
 use vizia_plug::ViziaState;
 
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterMode {
     #[id = "lowpass"]
+    #[default]
     LowPass,
     #[id = "highpass"]
     HighPass,
@@ -20,15 +21,10 @@ pub enum FilterMode {
     Notch,
 }
 
-impl Default for FilterMode {
-    fn default() -> Self {
-        Self::LowPass
-    }
-}
-
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Waveform {
     #[id = "sine"]
+    #[default]
     Sine,
     #[id = "square"]
     Square,
@@ -36,12 +32,6 @@ pub enum Waveform {
     Triangle,
     #[id = "sawtooth"]
     Sawtooth,
-}
-
-impl Default for Waveform {
-    fn default() -> Self {
-        Self::Sine
-    }
 }
 
 /// One oscillator's parameters. Nested three times in [`SineParams`]; the

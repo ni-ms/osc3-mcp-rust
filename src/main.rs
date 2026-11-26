@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait};
-use nih_plug::wrapper::standalone::nih_export_standalone_with_args;
+use nice_plug::wrapper::standalone::nice_export_standalone_with_args;
 use osc3_mcp_rust::SineSynth;
 
 fn option<'a>(args: &'a [String], long: &str, short: &str) -> Option<&'a str> {
@@ -34,7 +34,7 @@ fn compatible_settings(
     .then_some((rate, buffer))
 }
 
-/// NIH-plug's fixed defaults can fail on headphones and other output devices,
+/// Nice-plug's fixed defaults can fail on headphones and other output devices,
 /// leaving a working editor attached to a silent dummy backend. Probe supported
 /// stereo configurations before starting the host; explicit CLI choices win.
 fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
@@ -73,7 +73,9 @@ fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
     }
     devices.extend(host.output_devices().map_err(|error| error.to_string())?);
     for device in devices {
-        let Ok(name) = device.name() else { continue };
+        let Ok(name) = device.description().map(|d| d.name().to_owned()) else {
+            continue;
+        };
         if requested_device.is_some_and(|requested| requested != name) {
             continue;
         }
@@ -81,13 +83,13 @@ fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
             continue;
         };
         for config in configs {
-            // This NIH-plug revision requires a known fixed buffer range.
+            // This Nice-plug revision requires a known fixed buffer range.
             let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size() else {
                 continue;
             };
             if let Some((rate, buffer)) = compatible_settings(
                 config.channels(),
-                (config.min_sample_rate().0, config.max_sample_rate().0),
+                (config.min_sample_rate(), config.max_sample_rate()),
                 (min, max),
                 requested_rate,
                 requested_buffer,
@@ -123,7 +125,7 @@ fn main() {
         eprintln!("Could not start audio: {error}");
         std::process::exit(1);
     }
-    if !nih_export_standalone_with_args::<SineSynth, _>(args) {
+    if !nice_export_standalone_with_args::<SineSynth, _>(args) {
         std::process::exit(1);
     }
 }

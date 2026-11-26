@@ -11,6 +11,7 @@ Run formatting and static checks as well:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked
+qlty check --all
 ```
 
 The suite runs without audio hardware, a display, API keys, or paid API calls.
@@ -37,7 +38,7 @@ fixtures and the host adapter live in `tests/support/mod.rs`. Keep the host
 adapter's smoother initialization: the real plugin wrapper performs this step
 before calling `process`.
 
-The allocation guard is enforced in debug test builds by NIH-plug's allocator.
+The allocation guard is enforced in debug test builds by Nice-plug's allocator.
 Keep CI's default debug test run even if you also run release tests.
 
 ## Adding regressions
@@ -56,7 +57,7 @@ The October 12, 2026 baseline at `579234f` was 86 passing tests, Clippy completi
 with warnings, and formatting failing. Formatting-only changes were applied first;
 the isolated patch is retained for this session at
 `/private/tmp/tonemorph-formatting.patch`. Pre-change fixtures are documented in
-[tests/fixtures/README.md](tests/fixtures/README.md). Do not regenerate them from
+[tests/fixtures/README.md](../tests/fixtures/README.md). Do not regenerate them from
 the changed implementation to make a comparison pass.
 
 `SineParams` remains the live host authority. Each editor initializes its chat and
@@ -171,7 +172,7 @@ values from the catalogue. Tool schema tests verify exact saved-format names,
 actual host numeric bounds and enum aliases. Queued/direct preset gestures are
 compared in full historical order.
 
-Integer input is clamped to the host's actual range before NIH-plug normalization:
+Integer input is clamped to the host's actual range before Nice-plug normalization:
 its intermediate i32 subtraction otherwise overflowed for representable extremes.
 Numeric integers still round nearest/ties-away; integer strings remain integer-only,
 and values outside i32 are rejected. The regression exercises both extremes on

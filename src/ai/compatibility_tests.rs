@@ -2,7 +2,7 @@
 
 use super::preset::PresetData;
 use crate::SineParams;
-use nih_plug::prelude::Params;
+use nice_plug::prelude::Params;
 use serde_json::{Value, json};
 use vizia_plug::widgets::RawParamEvent;
 

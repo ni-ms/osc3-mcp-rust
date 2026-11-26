@@ -2,7 +2,7 @@ use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
 use crate::parameter_access::emit_set;
 use crate::{FilterMode, OscillatorParams, SineParams, Waveform};
-use nih_plug::prelude::{Editor, EnumParam, Param};
+use nice_plug::prelude::{EnumParam, Param};
 use std::sync::Arc;
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
@@ -219,10 +219,10 @@ const UI_STYLESHEET: &str = r#"
 fn adjust_octave(
     cx: &mut EventContext,
     params_arc: &Arc<SineParams>,
-    map: impl Fn(&SineParams) -> &nih_plug::prelude::IntParam,
+    map: impl Fn(&SineParams) -> &nice_plug::prelude::IntParam,
     delta: i32,
 ) {
-    let param = map(&*params_arc);
+    let param = map(params_arc);
     let current = param.modulated_plain_value();
     // The parameter's normalization uses its own host range for clamping.
     emit_set(param, current + delta, &mut |event| cx.emit(event));
@@ -251,7 +251,7 @@ fn filter_mode_to_str(mode: &FilterMode) -> &'static str {
 pub fn octave_counter<L>(
     cx: &mut Context,
     params: L,
-    octave_map: impl Fn(&SineParams) -> &nih_plug::prelude::IntParam + Copy + Send + Sync + 'static,
+    octave_map: impl Fn(&SineParams) -> &nice_plug::prelude::IntParam + Copy + Send + Sync + 'static,
 ) -> Handle<'_, impl View>
 where
     L: Lens<Target = Arc<SineParams>> + Clone + 'static + Send + Sync,
@@ -267,7 +267,6 @@ where
             .class("counter-btn")
             .cursor(CursorIcon::Hand)
             .on_press({
-                let params = params.clone();
                 move |cx| {
                     let p = params.get(cx);
                     adjust_octave(cx, &p, octave_map, -1);
@@ -276,8 +275,8 @@ where
 
             Label::new(
                 cx,
-                params.clone().map(move |p| {
-                    let v = octave_map(&*p).modulated_plain_value();
+                params.map(move |p| {
+                    let v = octave_map(p).modulated_plain_value();
                     if v >= 0 {
                         format!("+{}", v)
                     } else {
@@ -295,7 +294,6 @@ where
             .class("counter-btn")
             .cursor(CursorIcon::Hand)
             .on_press({
-                let params = params.clone();
                 move |cx| {
                     let p = params.get(cx);
                     adjust_octave(cx, &p, octave_map, 1);
@@ -320,15 +318,12 @@ where
     Dropdown::new(
         cx,
         {
-            let params = params.clone();
             move |cx| {
                 Button::new(cx, |cx| {
                     HStack::new(cx, move |cx| {
                         Label::new(
                             cx,
-                            params
-                                .clone()
-                                .map(move |p| waveform_to_str(&map(&*p).value()).to_string()),
+                            params.map(move |p| waveform_to_str(&map(p).value()).to_string()),
                         )
                         .font_size(10.0)
                         .color(ColorPalette::TEXT_HIGH);
@@ -360,10 +355,9 @@ where
                         .width(Stretch(1.0))
                         .height(Pixels(24.0))
                         .on_press({
-                            let params = params.clone();
                             move |cx| {
                                 let p_arc = params.get(cx);
-                                let p = map(&*p_arc);
+                                let p = map(&p_arc);
                                 emit_set(p, option, &mut |event| cx.emit(event));
                                 cx.emit(PopupEvent::Close);
                             }
@@ -390,15 +384,12 @@ where
     Dropdown::new(
         cx,
         {
-            let params = params.clone();
             move |cx| {
                 Button::new(cx, |cx| {
                     HStack::new(cx, move |cx| {
                         Label::new(
                             cx,
-                            params
-                                .clone()
-                                .map(move |p| filter_mode_to_str(&map(&*p).value()).to_string()),
+                            params.map(move |p| filter_mode_to_str(&map(p).value()).to_string()),
                         )
                         .font_size(10.0)
                         .color(ColorPalette::TEXT_HIGH);
@@ -430,11 +421,10 @@ where
                         .width(Stretch(1.0))
                         .height(Pixels(24.0))
                         .on_press({
-                            let params = params.clone();
                             let opt = option;
                             move |cx| {
                                 let p_arc = params.get(cx);
-                                let p = map(&*p_arc);
+                                let p = map(&p_arc);
                                 emit_set(p, opt, &mut |event| cx.emit(event));
                                 cx.emit(PopupEvent::Close);
                             }
@@ -461,7 +451,7 @@ where
 {
     VStack::new(cx, |cx| {
         Label::new(cx, label).class("knob-label");
-        ParamKnob::new(cx, params.clone(), map)
+        ParamKnob::new(cx, params, map)
             .size(Pixels(44.0))
             .class(accent);
         // Live, formatted value (e.g. "440 Hz", "-6.0 dB") — updates reactively
@@ -507,7 +497,7 @@ fn create_osc_section(
             TabDefinition::new("wave", "Waveform").with_width(80.0),
             TabDefinition::new("unison", "Unison").with_width(80.0),
         ];
-        TabSwitcher::new(cx, tabs, move |cx, id, _| match id {
+        TabSwitcher::build(cx, tabs, move |cx, id, _| match id {
             "wave" => {
                 HStack::new(cx, |cx| {
                     VStack::new(cx, |cx| {
@@ -564,7 +554,7 @@ pub(crate) fn create(
     preview: Arc<crate::audio_copy::PreviewPlayer>,
     audition_note: Arc<super::keyboard::AuditionNote>,
     editor_state: Arc<ViziaState>,
-) -> Option<Box<dyn Editor>> {
+) -> Option<vizia_plug::ViziaEditor> {
     create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
         // Register every stylesheet once here rather than per-widget-construction.
         cx.add_stylesheet(UI_STYLESHEET)
@@ -627,7 +617,7 @@ pub(crate) fn create(
                 TabDefinition::new("audio_copy", "AUDIO COPY"),
             ];
 
-            TabSwitcher::new(cx, main_tabs, move |cx, tab_id, _| {
+            TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
                     "oscillators" => {
                         VStack::new(cx, |cx| {

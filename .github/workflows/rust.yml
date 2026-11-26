@@ -13,7 +13,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -40,7 +42,7 @@ jobs:
       - name: Archive bundles with executable permissions
         run: tar -czf release-bundles.tar.gz -C target/bundled .
       - name: Retain verified release bundles
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-bundles
           path: release-bundles.tar.gz
@@ -52,11 +54,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          persist-credentials: false
           fetch-depth: 0  # Required for tag comparison
       - name: Retrieve verified release bundles
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-bundles
       - name: Restore verified bundle permissions
@@ -67,26 +70,18 @@ jobs:
         id: get_version
         run: |
           VERSION=$(grep '^version = ' Cargo.toml | head -n1 | sed 's/version = "//;s/"//')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=v$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
       - name: Check if tag exists
         id: check_tag
+        env:
+          TAG: ${{ steps.get_version.outputs.tag }}
         run: |
-          if git rev-parse "${{ steps.get_version.outputs.tag }}" >/dev/null 2>&1; then
-            echo "exists=true" >> $GITHUB_OUTPUT
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Create tag
-        if: github.ref == 'refs/heads/master' && steps.check_tag.outputs.exists == 'false'
-        run: |
-          git config user.name github-actions
-          git config user.email github-actions@github.com
-          git tag ${{ steps.get_version.outputs.tag }}
-          git push origin ${{ steps.get_version.outputs.tag }}
-      - name: Fetch tags
-        if: github.ref == 'refs/heads/master' && steps.check_tag.outputs.exists == 'false'
-        run: git fetch --tags
       - name: Create release package
         if: github.ref == 'refs/heads/master' && steps.check_tag.outputs.exists == 'false'
         run: |
@@ -95,15 +90,15 @@ jobs:
           zip -r osc3-mcp-rust-plugin.zip dist
       - name: Generate release notes
         if: github.ref == 'refs/heads/master' && steps.check_tag.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
         run: |
-          sed "s/{{VERSION}}/${{ steps.get_version.outputs.version }}/g" templates/release_template.md > release_notes.md
+          sed "s/{{VERSION}}/$VERSION/g" templates/release_template.md > release_notes.md
       - name: Create GitHub Release
         if: github.ref == 'refs/heads/master' && steps.check_tag.outputs.exists == 'false'
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ steps.get_version.outputs.tag }}
-          name: "osc3-mcp-rust ${{ steps.get_version.outputs.tag }}"
-          body_path: release_notes.md
-          files: osc3-mcp-rust-plugin.zip
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.get_version.outputs.tag }}
+        run: |
+          gh release create "$TAG" osc3-mcp-rust-plugin.zip --target "$GITHUB_SHA" \
+            --title "osc3-mcp-rust $TAG" --notes-file release_notes.md

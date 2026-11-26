@@ -41,6 +41,13 @@ impl WindowHandle {
         self.state.window_inner.close();
     }
 
+    pub fn set_visible(&self, visible: bool) {
+        if self.is_open() {
+            let hidden: BOOL = if visible { NO } else { YES };
+            unsafe { let _: () = msg_send![self.state.window_inner.ns_view, setHidden: hidden]; }
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.state.window_inner.open.get()
     }
@@ -72,7 +79,6 @@ impl WindowInner {
     pub(super) fn close(&self) {
         if self.open.get() {
             self.open.set(false);
-
             unsafe {
                 // Take back ownership of the NSView's Rc<WindowState>
                 let state_ptr: *const c_void = *(*self.ns_view).get_ivar(BASEVIEW_STATE_IVAR);

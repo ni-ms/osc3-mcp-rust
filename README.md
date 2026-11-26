@@ -1,6 +1,6 @@
-# CLAP plugin in rust
+# Triple Oscillator Synth
 
-It's still WIP, run the below command to compile it
+Build the Nice-plug CLAP and VST3 bundles with
 
 ```
 cargo xtask bundle osc3-mcp-rust
@@ -18,7 +18,7 @@ patch's release envelope finish. This keyboard works independently of host MIDI.
 
 Run `cargo test --workspace --locked` before committing. The suite covers DSP,
 plugin/MIDI processing, presets, AI transport with a local mock server, Audio Copy,
-and UI tab state. It needs no audio device or API keys. See [TESTING.md](TESTING.md)
+and UI tab state. It needs no audio device or API keys. See [TESTING.md](docs/TESTING.md)
 for coverage, test conventions, and release smoke checks.
 
 ## AI assist configuration
@@ -88,7 +88,12 @@ Todo:
 - Reverb option Frequency gain, phase, detune
 - add wt position
 - inspiration:
-  ![img_1.png](img_1.png)
+  ![img_1.png](docs/images/img_1.png)
 - Multiple wavetable oscillators (2–3 minimum)
 - WaveTable Position, Phase, Coarse/Fine tuning, Volume
 - Unison: Detune, Blend, Spread, Phase Randomization
+
+## Project plans
+
+- [Product implementation roadmap](docs/plans/PRODUCT_IMPLEMENTATION_ROADMAP.md)
+- [Refactoring plan](docs/plans/REFACTOR_PLAN.md)

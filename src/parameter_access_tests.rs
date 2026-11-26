@@ -4,8 +4,8 @@
 use crate::SineParams;
 use crate::ai::preset::PresetData;
 use crate::parameter_access::{CATALOG, ParameterKind, ParameterValue, ParameterWrite};
-use nih_plug::params::internals::ParamPtr;
-use nih_plug::prelude::*;
+use nice_plug::params::internals::ParamPtr;
+use nice_plug::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use vizia_plug::widgets::RawParamEvent;
@@ -458,7 +458,7 @@ const NONDEFAULT: &str = r#"{
 }"#;
 
 fn constructed_nondefault_params(values: &Value) -> SineParams {
-    // NIH-plug deliberately hides direct atomic setters. Public constructors
+    // Nice-plug deliberately hides direct atomic setters. Public constructors
     // provide independently initialized host atomics for capture/readback tests.
     let contracts = original_host_contracts();
     let float = |field: &str| {
@@ -690,7 +690,7 @@ fn representable_integer_extremes_clamp_before_host_range_arithmetic() {
     ] {
         let (_, expected_pointer, _) = host.iter().find(|(id, _, _)| id == host_id).unwrap();
         for (extreme, expected) in [(i32::MIN, 0.0), (i32::MAX, 1.0)] {
-            // Both are valid, representable i32 input. NIH-plug's integer
+            // Both are valid, representable i32 input. Nice-plug's integer
             // normalization subtracts the range minimum before clamping;
             // forwarding these extremes directly used to overflow/wrap.
             for raw in [json!(extreme), json!(extreme.to_string())] {

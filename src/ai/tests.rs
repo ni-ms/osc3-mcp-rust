@@ -1,6 +1,6 @@
 use super::{bridge, preset::PresetData, tools};
 use crate::SineParams;
-use nih_plug::prelude::Param;
+use nice_plug::prelude::Param;
 use serde_json::json;
 use vizia_plug::vizia::prelude::GenerationalId;
 use vizia_plug::widgets::RawParamEvent;

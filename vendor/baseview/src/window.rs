@@ -31,6 +31,11 @@ impl WindowHandle {
         self.window_handle.close();
     }
 
+    /// Show or hide the child while preserving its event handler and view tree.
+    pub fn set_visible(&self, visible: bool) {
+        self.window_handle.set_visible(visible);
+    }
+
     /// Returns `true` if the window is still open, and returns `false`
     /// if the window was closed/dropped.
     pub fn is_open(&self) -> bool {

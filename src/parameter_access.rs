@@ -3,7 +3,7 @@
 //! Saved-format and AI adapters use the same typed values and host gestures.
 
 use crate::{AdsrParams, FilterMode, OscillatorParams, SineParams, Waveform};
-use nih_plug::prelude::{Enum, EnumParam, FloatParam, IntParam, Param, ParamPtr};
+use nice_plug::prelude::{Enum, EnumParam, FloatParam, IntParam, Param, ParamPtr};
 use serde_json::{Value, json};
 use vizia_plug::widgets::RawParamEvent;
 
@@ -265,7 +265,7 @@ impl HostParameter<'_> {
                 Ok(p.preview_normalized(value))
             }
             (Self::Int(p), ParameterValue::Int(value)) => {
-                // NIH-plug's integer normalization subtracts the minimum in
+                // Nice-plug's integer normalization subtracts the minimum in
                 // i32 before clamping. Clamp first to avoid overflow for valid
                 // i32 extremes while preserving finite out-of-range behavior.
                 let value = value.clamp(p.preview_plain(0.0), p.preview_plain(1.0));

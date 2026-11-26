@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::support::TempDir;
-use nih_plug::prelude::Params;
+use nice_plug::prelude::Params;
 
 // The historical preset application order is an independent contract, rather
 // than an expected value constructed from the new parameter catalog.
@@ -124,7 +124,7 @@ fn queued_preset_writes_match_direct_application_order_and_values() {
 #[test]
 fn nondefault_capture_preserves_every_flat_field_and_reads_values_not_smoothers() {
     use crate::{FilterMode, Waveform};
-    use nih_plug::prelude::{EnumParam, FloatParam, FloatRange, IntParam, IntRange};
+    use nice_plug::prelude::{EnumParam, FloatParam, FloatRange, IntParam, IntRange};
 
     let mut expected: PresetData =
         serde_json::from_str(include_str!("../../tests/fixtures/preset-v2-pluck.json")).unwrap();
@@ -223,7 +223,7 @@ fn nondefault_capture_preserves_every_flat_field_and_reads_values_not_smoothers(
 #[test]
 fn preset_enum_aliases_use_the_same_validated_values_as_individual_writes() {
     use crate::{FilterMode, Waveform};
-    use nih_plug::prelude::Param;
+    use nice_plug::prelude::Param;
 
     let params = SineParams::default();
     for (alias, waveform) in [

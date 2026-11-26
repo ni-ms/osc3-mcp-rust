@@ -1,5 +1,5 @@
-use nih_plug::midi::{MidiConfig, NoteEvent};
-use nih_plug::prelude::*;
+use nice_plug::midi::{Key, MidiConfig, NoteEvent};
+use nice_plug::prelude::*;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -82,7 +82,11 @@ impl SineSynth {
 
     fn handle_note_event(&mut self, event: NoteEvent<()>) {
         match event {
-            NoteEvent::NoteOn { note, velocity, .. } => {
+            NoteEvent::NoteOn {
+                key: Key::Number(note),
+                velocity,
+                ..
+            } => {
                 if velocity > 0.0 {
                     if let Some(voice) = self.voices.iter_mut().find(|v| v.is_free()) {
                         voice.note_on(note, velocity);
@@ -93,12 +97,18 @@ impl SineSynth {
                     }
                 }
             }
-            NoteEvent::NoteOff { note, .. } => {
+            NoteEvent::NoteOff {
+                key: Key::Number(note),
+                ..
+            } => {
                 for voice in &mut self.voices {
                     voice.release_if_matches(note);
                 }
             }
-            NoteEvent::Choke { .. } => {
+            NoteEvent::NoteOff {
+                key: Key::Wildcard, ..
+            }
+            | NoteEvent::Choke { .. } => {
                 for voice in &mut self.voices {
                     voice.note_off();
                 }
@@ -125,12 +135,13 @@ impl Plugin for SineSynth {
 
     type SysExMessage = ();
     type BackgroundTask = ();
+    type Editor = vizia_plug::ViziaEditor;
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
         ui::editor::create(
             self.params.clone(),
             self.peak_meter.clone(),
@@ -140,11 +151,11 @@ impl Plugin for SineSynth {
         )
     }
 
-    fn initialize(
+    fn activate(
         &mut self,
         _audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
-        _context: &mut impl InitContext<Self>,
+        _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate;
         self.audition_voice.set_sample_rate(self.sample_rate);
@@ -238,8 +249,8 @@ impl ClapPlugin for SineSynth {
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument];
 }
 
-nih_export_clap!(SineSynth);
-nih_export_vst3!(SineSynth);
+nice_export_clap!(SineSynth);
+nice_export_vst3!(SineSynth);
 
 #[cfg(test)]
 mod tests;

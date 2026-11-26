@@ -1,5 +1,5 @@
 //! Pure DSP primitives. These types contain only `f32` math and depend on the
-//! parameter enums (`Waveform`, `FilterMode`) but never on `nih_plug` plumbing.
+//! parameter enums (`Waveform`, `FilterMode`) but never on `nice_plug` plumbing.
 
 pub mod envelope;
 pub mod filter;

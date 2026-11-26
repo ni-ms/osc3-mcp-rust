@@ -1,11 +1,11 @@
 use super::{BASS, FIELD_IDS, PLUCK, PresetData};
 use crate::tests::support::{off, on, render, synth};
 use crate::{FilterMode, SineParams, Waveform};
-use nih_plug::prelude::*;
+use nice_plug::prelude::*;
 use std::sync::Arc;
 
 /// A settled host patch: enum/int values and the float smoother values consumed
-/// by the actual process path. This needs no private NIH-plug mutation API.
+/// by the actual process path. This needs no private Nice-plug mutation API.
 fn settled_params(params: &mut SineParams, preset: &PresetData) {
     let wave = |value: &str| match value {
         "sine" => Waveform::Sine,
@@ -51,7 +51,7 @@ fn settled_params(params: &mut SineParams, preset: &PresetData) {
     );
     let values = serde_json::to_value(preset).unwrap();
     for (id, pointer, _) in params.param_map() {
-        if let nih_plug::params::internals::ParamPtr::FloatParam(pointer) = pointer {
+        if let nice_plug::params::internals::ParamPtr::FloatParam(pointer) = pointer {
             let field = FIELD_IDS
                 .iter()
                 .find(|(_, host_id)| *host_id == id)

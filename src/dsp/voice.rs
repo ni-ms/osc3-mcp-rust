@@ -238,9 +238,9 @@ fn render_osc(osc: &mut UnisonOscillator, fr: &OscFrame, base_freq: f32, sample_
         fr.unison_detune,
         fr.phase,
         fr.blend,
-        fr.volume,
         sample_rate,
-    ) * fr.gain
+    ) * fr.volume
+        * fr.gain
 }
 
 #[cfg(test)]

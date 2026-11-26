@@ -1,13 +1,8 @@
 # Shared local baseview patch
 
 `baseview` is copied from vizia/baseview at
-`bd7774294ebd6a4ea497e9c02655a4abd0408137`, including its MIT and Apache-2.0
-licenses. Both git sources in the root Cargo.toml resolve to this single local
-package: NIH-plug's standalone host and the Vizia editor share its compiled code.
-
-The Vizia fork retains deferred macOS focus events and uses keyboard-types 0.7.
-The standalone host ignores keyboard events and uses the same window API, so it
-does not require the older RustAudio fork or keyboard-types 0.6.
+`77fec022db136fb771d5775ae13d088f4f166c04`, including its MIT and Apache-2.0
+licenses. The Vizia editor uses this copy on all supported platforms.
 
 The local macOS patch guards against a nil NSWindow in
 `become_first_responder` and `handle_notification`. AppKit calls
@@ -18,5 +13,11 @@ the responder without emitting a focus event until a window is attached.
 Detached views also ignore window notifications.
 
 The manifest declares objc's legacy `cargo-clippy` cfg to avoid macro warnings.
-Other upstream source code is unchanged. These fixes live in the repository,
-without modifying the user's Cargo cache.
+The window handle exposes native show/hide operations so hosts can hide the editor without destroying its state.
+
+## Vizia adapter
+
+`vizia_plug` is adapted from vizia/vizia-plug revision
+`6ade756b2e5997bbb103d7c377d4746d84876719` under its included MIT license.
+It connects the existing Vizia lens-based UI to Nice-plug 0.4's embedded and
+standalone editor lifecycle and forwards parameter gestures to the host.

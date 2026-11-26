@@ -7,9 +7,9 @@ fn velocity_zero_does_not_allocate_voice() {
     let mut synth = SineSynth::default();
     synth.handle_note_event(NoteEvent::NoteOn {
         timing: 0,
-        voice_id: None,
-        channel: 0,
-        note: 69,
+        voice_id: nice_plug::midi::VoiceID::Wildcard,
+        channel: nice_plug::midi::Channel::Number(0),
+        key: nice_plug::midi::Key::Number(69),
         velocity: 0.0,
     });
     assert!(synth.voices.iter().all(Voice::is_free));
@@ -53,7 +53,7 @@ fn process_and_preview_do_not_allocate_on_audio_thread() {
     };
     let mut channels = vec![vec![0.0; 1024]; 2];
     support::with_buffer(&mut channels, |buffer| {
-        assert_no_alloc::assert_no_alloc(|| {
+        nice_assert_no_alloc::assert_no_alloc(|| {
             synth.process(
                 buffer,
                 &mut AuxiliaryBuffers {
@@ -80,7 +80,7 @@ fn fresh_thread_process_and_preview_replacement_do_not_allocate_or_deallocate() 
             let mut channels = vec![vec![0.0; 64]; 2];
             let mut host = support::Host::default();
             support::with_buffer(&mut channels, |buffer| {
-                assert_no_alloc::assert_no_alloc(|| {
+                nice_assert_no_alloc::assert_no_alloc(|| {
                     synth.process(
                         buffer,
                         &mut AuxiliaryBuffers {

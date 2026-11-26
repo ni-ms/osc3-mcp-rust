@@ -3,13 +3,14 @@
 //! [`PresetData`] is a flat, serializable snapshot of every synth parameter. It
 //! is the format for `presets/<name>.json` files and the payload returned by the
 //! `get_state` tool. `capture` reads the live parameters; `apply` writes them
-//! back by emitting [`RawParamEvent`]s.
+//! back by emitting host parameter gestures.
 
 use crate::SineParams;
 use crate::parameter_access::{ParameterId, ParameterValue, ParameterWrite};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use vizia_plug::widgets::RawParamEvent;
 
 const SCHEMA_VERSION: u32 = 2;
@@ -118,6 +119,7 @@ macro_rules! preset_adapter {
 
             /// Validate the entire preset before emitting the existing
             /// Begin/Set/End host gestures in historical application order.
+            #[cfg(test)]
             pub fn apply(
                 &self,
                 p: &SineParams,
@@ -308,7 +310,7 @@ pub fn list() -> Vec<String> {
 }
 
 pub(crate) fn list_in(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries

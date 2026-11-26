@@ -1,5 +1,5 @@
 mod support;
-use nih_plug::prelude::*;
+use nice_plug::prelude::*;
 use osc3_mcp_rust::{PeakMeter, SineParams, SineSynth};
 use std::collections::HashSet;
 use support::*;
@@ -150,9 +150,9 @@ fn choke_releases_all_notes() {
         4096,
         vec![NoteEvent::Choke {
             timing: 0,
-            voice_id: None,
-            channel: 0,
-            note: 60,
+            voice_id: nice_plug::midi::VoiceID::Wildcard,
+            channel: nice_plug::midi::Channel::Number(0),
+            key: nice_plug::midi::Key::Number(60),
         }],
     );
     for _ in 0..12 {

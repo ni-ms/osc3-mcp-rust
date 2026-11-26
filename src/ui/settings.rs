@@ -435,7 +435,7 @@ fn about_section(cx: &mut Context) {
     VStack::new(cx, |cx| {
         about_row(cx, "Version", env!("CARGO_PKG_VERSION"));
         about_row(cx, "Creator", "Nikhil Sharma");
-        about_row(cx, "Engine", "nih-plug · vizia · Rust 2024");
+        about_row(cx, "Engine", "Nice-plug · vizia · Rust 2024");
         about_row(cx, "Formats", "CLAP · VST3 · Standalone");
     })
     .gap(Pixels(6.0))
@@ -444,7 +444,7 @@ fn about_section(cx: &mut Context) {
     Label::new(
         cx,
         "A subtractive synth with three oscillators, a multimode filter, dual ADSR \
-         envelopes, and an AI sound-design assistant. Built on nih-plug with a vizia GUI.",
+         envelopes, and an AI sound-design assistant. Built on Nice-plug with a vizia GUI.",
     )
     .class("about-body")
     .width(Stretch(1.0))

@@ -4,7 +4,7 @@ use crate::tests::support::TempDir;
 
 #[test]
 fn tool_parameter_metadata_matches_saved_names_and_host_ranges() {
-    use nih_plug::prelude::Param;
+    use nice_plug::prelude::Param;
     use std::collections::BTreeSet;
 
     let fixture: Value =

@@ -11,7 +11,7 @@
 //! the plugin. Teardown then destroys retained clips on the lifecycle thread;
 //! neither queue nor loaded-clip destruction takes place inside `mix_into`.
 
-use nih_plug::buffer::Buffer;
+use nice_plug::buffer::Buffer;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -282,7 +282,7 @@ mod tests {
     fn render(playback: &mut PreviewPlayback, len: usize, sample_rate: f32) -> Vec<f32> {
         let mut channels = vec![vec![0.0; len]; 2];
         with_buffer(&mut channels, |buffer| {
-            assert_no_alloc::assert_no_alloc(|| playback.mix_into(buffer, sample_rate));
+            nice_assert_no_alloc::assert_no_alloc(|| playback.mix_into(buffer, sample_rate));
         });
         assert_eq!(channels[0], channels[1]);
         channels.remove(0)
@@ -381,7 +381,7 @@ mod tests {
         let newest = player.audition(Arc::new(vec![0.5; 128]), 8_000).unwrap();
         let mut old_block = vec![vec![0.0; 2]; 2];
         with_buffer(&mut old_block, |buffer| {
-            assert_no_alloc::assert_no_alloc(|| playback.mix_loaded(buffer, 16_000.0));
+            nice_assert_no_alloc::assert_no_alloc(|| playback.mix_loaded(buffer, 16_000.0));
         });
         assert_eq!(old_block[0], [0.225, 0.0]);
         assert!(!playback.playing);

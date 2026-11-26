@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use nih_plug::prelude::*;
+use nice_plug::prelude::*;
 use osc3_mcp_rust::SineSynth;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ pub fn with_buffer(channels: &mut [Vec<f32>], f: impl FnOnce(&mut Buffer)) {
 pub struct Host {
     pub events: VecDeque<NoteEvent<()>>,
 }
-impl InitContext<SineSynth> for Host {
+impl ActivateContext<SineSynth> for Host {
     fn plugin_api(&self) -> PluginApi {
         PluginApi::Standalone
     }
@@ -62,7 +62,13 @@ impl ProcessContext<SineSynth> for Host {
     fn next_event(&mut self) -> Option<NoteEvent<()>> {
         self.events.pop_front()
     }
-    fn send_event(&mut self, _: NoteEvent<()>) {
+    fn request_restart(&self) {
+        panic!("unexpected host restart");
+    }
+    fn try_send_event(
+        &mut self,
+        _: NoteEvent<()>,
+    ) -> Result<(), (NoteEvent<()>, nice_plug::context::process::SendEventError)> {
         panic!("synth should not emit MIDI")
     }
     fn set_latency_samples(&self, _: u32) {}
@@ -70,7 +76,7 @@ impl ProcessContext<SineSynth> for Host {
 }
 pub fn synth(sr: f32) -> SineSynth {
     let mut synth = SineSynth::default();
-    assert!(synth.initialize(
+    assert!(synth.activate(
         &SineSynth::AUDIO_IO_LAYOUTS[0],
         &BufferConfig {
             sample_rate: sr,
@@ -81,13 +87,13 @@ pub fn synth(sr: f32) -> SineSynth {
         &mut Host::default()
     ));
     // The real host initializes parameter smoothers before processing. Mirror
-    // that step here; Plugin::initialize alone does not initialize them.
+    // that step here; Plugin::activate alone does not initialize them.
     reset_smoothers(synth.params().as_ref());
     synth
 }
 pub fn reset_smoothers(params: &dyn Params) {
     for (_, ptr, _) in params.param_map() {
-        if let nih_plug::params::internals::ParamPtr::FloatParam(ptr) = ptr {
+        if let nice_plug::params::internals::ParamPtr::FloatParam(ptr) = ptr {
             // params owns every pointee and remains alive throughout this loop.
             let param = unsafe { &*ptr };
             param.smoothed.reset(param.value());
@@ -97,18 +103,18 @@ pub fn reset_smoothers(params: &dyn Params) {
 pub fn on(note: u8, timing: u32) -> NoteEvent<()> {
     NoteEvent::NoteOn {
         timing,
-        voice_id: None,
-        channel: 0,
-        note,
+        voice_id: nice_plug::midi::VoiceID::Wildcard,
+        channel: nice_plug::midi::Channel::Number(0),
+        key: nice_plug::midi::Key::Number(note),
         velocity: 0.8,
     }
 }
 pub fn off(note: u8, timing: u32) -> NoteEvent<()> {
     NoteEvent::NoteOff {
         timing,
-        voice_id: None,
-        channel: 0,
-        note,
+        voice_id: nice_plug::midi::VoiceID::Wildcard,
+        channel: nice_plug::midi::Channel::Number(0),
+        key: nice_plug::midi::Key::Number(note),
         velocity: 0.0,
     }
 }

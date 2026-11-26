@@ -98,7 +98,7 @@ R1 and R2 can proceed independently. Build/configuration cleanup can also procee
 
 ### R0 — Establish the comparison baseline and fix build hygiene
 
-**Evidence:** [manifest settings](Cargo.toml#L48), [CI release/bundle steps](.github/workflows/rust.yml#L36), [testing guidance](TESTING.md).
+**Evidence:** [manifest settings](../../Cargo.toml#L48), [CI release/bundle steps](../../.github/workflows/rust.yml#L36), [testing guidance](../TESTING.md).
 
 Tasks:
 
@@ -120,7 +120,7 @@ Acceptance:
 
 ### R1 — Make preview playback ownership explicit
 
-**Evidence:** [preview shared fields](src/audio_copy/playback.rs#L21), [buffer publication](src/audio_copy/playback.rs#L50), [callback load](src/audio_copy/playback.rs#L71), [current allocation test](src/tests.rs#L44).
+**Evidence:** [preview shared fields](../../src/audio_copy/playback.rs#L21), [buffer publication](../../src/audio_copy/playback.rs#L50), [callback load](../../src/audio_copy/playback.rs#L71), [current allocation test](../../src/tests.rs#L44).
 
 Problems:
 
@@ -150,7 +150,7 @@ Acceptance: old callbacks cannot corrupt a newer audition, and every buffer's de
 
 ### R2 — Introduce identified jobs and stable feature models
 
-**Evidence:** [chat cancellation and completion](src/ai/chat_ui.rs#L172), [Audio Copy workers](src/audio_copy/ui.rs#L212), [reused cancel flag](src/audio_copy/ui.rs#L295), [tab content rebuilding](src/ui/tab_switcher.rs#L130), [panel model creation](src/ai/chat_ui.rs#L263).
+**Evidence:** [chat cancellation and completion](../../src/ai/chat_ui.rs#L172), [Audio Copy workers](../../src/audio_copy/ui.rs#L212), [reused cancel flag](../../src/audio_copy/ui.rs#L295), [tab content rebuilding](../../src/ui/tab_switcher.rs#L130), [panel model creation](../../src/ai/chat_ui.rs#L263).
 
 Problems:
 
@@ -186,7 +186,7 @@ Acceptance: every asynchronous operation has an owner, identity, cancellation me
 
 ### R3 — Define tool completion and validate external input
 
-**Evidence:** [tool dispatch](src/ai/tools.rs#L89), [synchronous tool batch](src/ai/llm.rs#L379), [numeric conversion](src/ai/bridge.rs#L25), [argument fallback](src/ai/llm.rs#L283).
+**Evidence:** [tool dispatch](../../src/ai/tools.rs#L89), [synchronous tool batch](../../src/ai/llm.rs#L379), [numeric conversion](../../src/ai/bridge.rs#L25), [argument fallback](../../src/ai/llm.rs#L283).
 
 Problems:
 
@@ -222,7 +222,7 @@ Acceptance: successful tool results accurately describe what happened, and inval
 
 ### R4 — Consolidate parameter access and mappings
 
-**Evidence:** [preset declaration/capture/apply](src/ai/preset.rs#L34), [parameter-name dispatch](src/ai/bridge.rs#L100), [tool metadata](src/ai/tools.rs#L26), [gesture helper](src/ai/bridge.rs#L14).
+**Evidence:** [preset declaration/capture/apply](../../src/ai/preset.rs#L34), [parameter-name dispatch](../../src/ai/bridge.rs#L100), [tool metadata](../../src/ai/tools.rs#L26), [gesture helper](../../src/ai/bridge.rs#L14).
 
 Tasks:
 
@@ -244,11 +244,11 @@ Validation:
 
 Acceptance: adding a parameter requires fewer independently maintained mappings, with compatibility tested against an independent contract.
 
-Implemented as P11; see [roadmap evidence](PRODUCT_IMPLEMENTATION_ROADMAP.md#26-p11--canonical-parameter-access-and-compatibility-adapters) and [testing contracts](TESTING.md#p11-canonical-access-verification). The 144-test suite passes; real-host/GUI verification remains open.
+Implemented as P11; see [roadmap evidence](PRODUCT_IMPLEMENTATION_ROADMAP.md#26-p11--canonical-parameter-access-and-compatibility-adapters) and [testing contracts](../TESTING.md#p11-canonical-access-verification). The 144-test suite passes; real-host/GUI verification remains open.
 
 ### R5 — Extract the common AI transport/tool loop
 
-**Evidence:** [chat runner](src/ai/llm.rs#L311), [cloud runner](src/audio_copy/cloud.rs#L86), [duplicated argument parser](src/audio_copy/cloud.rs#L43), [chat-specific tool logs](src/ai/tools.rs#L109).
+**Evidence:** [chat runner](../../src/ai/llm.rs#L311), [cloud runner](../../src/audio_copy/cloud.rs#L86), [duplicated argument parser](../../src/audio_copy/cloud.rs#L43), [chat-specific tool logs](../../src/ai/tools.rs#L109).
 
 Tasks:
 
@@ -268,7 +268,7 @@ Acceptance: one implementation owns the transport/tool-round mechanics, and feat
 
 ### R6 — Consolidate configuration and atomic persistence
 
-**Evidence:** [duplicated settings fields and persistence](src/ui/settings.rs#L186), [edit handlers](src/ui/settings.rs#L223), [config loading/writing](src/ai/llm.rs#L137), [preset writing](src/ai/preset.rs#L249).
+**Evidence:** [duplicated settings fields and persistence](../../src/ui/settings.rs#L186), [edit handlers](../../src/ui/settings.rs#L223), [config loading/writing](../../src/ai/llm.rs#L137), [preset writing](../../src/ai/preset.rs#L249).
 
 Tasks:
 
@@ -287,7 +287,7 @@ Acceptance: one canonical config value drives settings, failures are visible, an
 
 ### R7 — Simplify UI builders and Audio Copy control flow
 
-**Evidence:** [repeated dropdowns](src/ui/editor.rs#L317), [ADSR layouts](src/ui/editor.rs#L703), [knob gestures](src/ui/knob.rs#L205), [wheel handling](src/ui/knob.rs#L239), [local matching event](src/audio_copy/ui.rs#L265), [clip/stem state](src/audio_copy/ui.rs#L149).
+**Evidence:** [repeated dropdowns](../../src/ui/editor.rs#L317), [ADSR layouts](../../src/ui/editor.rs#L703), [knob gestures](../../src/ui/knob.rs#L205), [wheel handling](../../src/ui/knob.rs#L239), [local matching event](../../src/audio_copy/ui.rs#L265), [clip/stem state](../../src/audio_copy/ui.rs#L149).
 
 Tasks:
 
@@ -312,7 +312,7 @@ Acceptance: UI construction expresses composition clearly, heavy analysis runs o
 
 ### R8 — Simplify fixed-size DSP state
 
-**Evidence:** [voice fields and activity](src/dsp/voice.rs#L91), [oscillator storage](src/dsp/oscillator.rs#L10), [shared frame snapshot](src/dsp/voice.rs#L45), [voice pool](src/lib.rs#L27).
+**Evidence:** [voice fields and activity](../../src/dsp/voice.rs#L91), [oscillator storage](../../src/dsp/oscillator.rs#L10), [shared frame snapshot](../../src/dsp/voice.rs#L45), [voice pool](../../src/lib.rs#L27).
 
 Tasks:
 
@@ -331,7 +331,7 @@ Acceptance: repeated fixed-size state is represented directly, and structural cl
 
 ### R9 — Optimize only against measured baselines
 
-**Evidence:** [per-sample filter updates](src/dsp/voice.rs#L192), [filter coefficient calculation](src/dsp/filter.rs#L35), [unison detune computation](src/dsp/oscillator.rs#L80), [separation matrices](src/audio_copy/separate.rs#L131).
+**Evidence:** [per-sample filter updates](../../src/dsp/voice.rs#L192), [filter coefficient calculation](../../src/dsp/filter.rs#L35), [unison detune computation](../../src/dsp/oscillator.rs#L80), [separation matrices](../../src/audio_copy/separate.rs#L131).
 
 Tasks:
 
@@ -350,7 +350,7 @@ Acceptance: each optimization includes measured before/after cost and audio/sepa
 
 ### R10 — Update documentation and complete the migration
 
-**Evidence:** [README](README.md), [CLAUDE.md](CLAUDE.md), [vendor patch documentation](vendor/README.md), [testing/release checks](TESTING.md).
+**Evidence:** [README](../../README.md), [CLAUDE.md](../../CLAUDE.md), [vendor patch documentation](../../vendor/README.md), [testing/release checks](../TESTING.md).
 
 Tasks:
 

@@ -1,4 +1,4 @@
-//! `ParamKnob` — a custom Skia-drawn rotary control bound to a `nih_plug`
+//! `ParamKnob` — a custom Skia-drawn rotary control bound to a `nice_plug`
 //! parameter via [`ParamWidgetBase`].
 //!
 //! Unlike a stack of `Element`s, this paints itself in [`View::draw`]: a dim
@@ -10,7 +10,7 @@
 //! Colours come from CSS: `background-color` drives the track, `color` drives
 //! the accent (so each oscillator can tint its knobs via an `accent-*` class).
 
-use nih_plug::prelude::Param;
+use nice_plug::prelude::Param;
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::vizia::vg;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
@@ -63,7 +63,7 @@ impl ParamKnob {
         P: Param + 'static,
         FMap: Fn(&Params) -> &P + Copy + 'static,
     {
-        let param_base = ParamWidgetBase::new(cx, params.clone(), params_to_param);
+        let param_base = ParamWidgetBase::new(cx, params, params_to_param);
 
         let mut handle = Self {
             param_base,
@@ -177,10 +177,6 @@ impl View for ParamKnob {
             let (sin, cos) = angle.sin_cos();
             let r_inner = body_radius * 0.30;
             let r_outer = body_radius * 0.88;
-            let mut indicator_path = vg::Path::new();
-            indicator_path.move_to((cx0 + cos * r_inner, cy0 + sin * r_inner));
-            indicator_path.line_to((cx0 + cos * r_outer, cy0 + sin * r_outer));
-
             let mut indicator = vg::Paint::default();
             indicator.set_anti_alias(true);
             indicator.set_style(vg::PaintStyle::Stroke);
@@ -188,7 +184,11 @@ impl View for ParamKnob {
             indicator.set_stroke_cap(vg::PaintCap::Round);
             indicator.set_color(accent);
             indicator.set_alpha_f(opacity);
-            canvas.draw_path(&indicator_path, &indicator);
+            canvas.draw_line(
+                (cx0 + cos * r_inner, cy0 + sin * r_inner),
+                (cx0 + cos * r_outer, cy0 + sin * r_outer),
+                &indicator,
+            );
         }
     }
 

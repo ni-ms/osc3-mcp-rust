@@ -5,7 +5,7 @@
 //! - [`chat_ui`] — the "AI ASSIST" tab (Vizia model + view).
 //! - [`llm`] — OpenRouter config + the multi-turn tool-calling loop.
 //! - [`tools`] — tool schemas + the in-plugin dispatcher.
-//! - [`bridge`] — maps tool calls to real `nih_plug` parameter writes.
+//! - [`bridge`] — maps tool calls to real `nice_plug` parameter writes.
 //! - [`preset`] — parameter snapshot capture/apply + JSON file storage.
 
 pub mod bridge;

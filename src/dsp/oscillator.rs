@@ -58,7 +58,6 @@ impl UnisonOscillator {
         detune_cents: f32,
         phase_offset: f32,
         blend: f32,
-        volume: f32,
         sample_rate: f32,
     ) -> f32 {
         if self.num_voices == 1 {
@@ -71,7 +70,7 @@ impl UnisonOscillator {
                 self.voices[0].phase -= TAU;
             }
 
-            return sample * volume;
+            return sample;
         }
 
         let mut unison_sum = 0.0;
@@ -100,9 +99,7 @@ impl UnisonOscillator {
         }
 
         let unison_sample = unison_sum / self.num_voices as f32;
-        let final_sample = mono_sample * (1.0 - blend) + unison_sample * blend;
-
-        final_sample * volume
+        mono_sample * (1.0 - blend) + unison_sample * blend
     }
 
     fn generate_waveform(waveform: Waveform, phase: f32) -> f32 {

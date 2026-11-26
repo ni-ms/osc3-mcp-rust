@@ -12,7 +12,7 @@ use vizia_plug::vizia::prelude::*;
 
 use super::llm::AiConfig;
 
-// NOTE: this `vizia_style` revision silently drops legacy spacing names like
+// This `vizia_style` revision silently drops legacy spacing names like
 // `row-between`/`col-between`/`border-radius` (see editor.rs). Use `gap` for
 // stack spacing and `corner-radius` for rounded corners, or layout collapses.
 pub const CHAT_STYLES: &str = r#"

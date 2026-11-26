@@ -5,10 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A polyphonic triple-oscillator synthesizer plugin written in Rust on top of
-[`nih_plug`](https://github.com/robbert-vdh/nih-plug) (audio/plugin framework) with a
-[`vizia_plug`](https://github.com/vizia/vizia-plug) GUI. It builds as **CLAP + VST3**
-plugins and as a **standalone application**. Edition is Rust 2024; `nih_plug`/`vizia_plug`/
-`rmcp` are pulled from git, so the toolchain must be recent.
+[`nice_plug`](https://codeberg.org/RustAudio/nice-plug) (audio/plugin framework) with a
+[`vizia_plug`](vendor/vizia_plug) GUI. It builds as **CLAP + VST3**
+plugins and as a **standalone application**. The workspace uses Rust 2024 and the local Vizia adapter.
 
 There is an in-progress AI-assist feature (OpenRouter via MCP-style tool calls) — see "AI layer
 is currently inert" below before touching it.
@@ -30,19 +29,19 @@ cargo fmt
 ```
 
 - The plugin lives in the `[lib]` (`crate-type = ["cdylib", "lib"]`); `src/main.rs` is an
-  auto-detected binary that exports the standalone host via `nih_export_standalone`.
+  auto-detected binary that exports the standalone host via `nice_export_standalone`.
 - Run `cargo test --workspace --locked` for the regression suite and
-  `cargo clippy --workspace --all-targets --locked` for static checks. See `TESTING.md`
+  `cargo clippy --workspace --all-targets --locked` for static checks. See `docs/TESTING.md`
   for coverage and manual host/GUI smoke checks before releasing.
 - Cross-compiling to Windows uses the GNU target with `x86_64-w64-mingw32-gcc` as the linker
   (configured in `Cargo.toml`).
 
 ## Real-time safety constraint (important)
 
-`nih_plug` is built with the **`assert_process_allocs`** feature. Any heap allocation on the
+`nice_plug` is built with the **`assert_process_allocs`** feature. Any heap allocation on the
 audio thread (inside `SineSynth::process` and everything it calls) will **panic at runtime**.
 Keep `process()` and the DSP types allocation-free: no `Vec`/`String`/`Box`/format!/locks
-that allocate. Allocate up front in `Default`/`initialize` instead. This is why the voice
+that allocate. Allocate up front in `Default`/`activate` instead. This is why the voice
 pool is pre-sized in `SineSynth::default`.
 
 ## Architecture
@@ -52,7 +51,7 @@ The signal flow and ownership span several files; the big picture:
 **Parameters are the single source of truth and are thread-safe.** `SineParams` (in
 `params.rs`) is the `#[derive(Params)]` struct. The three oscillators share one
 `OscillatorParams` definition nested via `#[nested(id_prefix = "osc1", ...)]`; filter and
-envelope are likewise `FilterParams`/`AdsrParams` sub-structs. `nih_plug` stores values in
+envelope are likewise `FilterParams`/`AdsrParams` sub-structs. `nice_plug` stores values in
 atomics, so `Arc<SineParams>` is shared freely between the GUI and audio threads without
 locks. The GUI never keeps its own copy of param values.
 
@@ -61,7 +60,7 @@ locks. The GUI never keeps its own copy of param values.
 stealing via the monotonic `Voice::age` counter), syncs unison voice counts once per block, then per output sample
 builds a `FrameParams` snapshot and sums all active voices. The DSP primitives live in `dsp/`
 (`oscillator.rs`, `filter.rs`, `envelope.rs`, `voice.rs`) and are pure `f32` math with no
-`nih_plug` dependency, each voice running `UnisonOscillator ×3 → BiquadFilter → Envelope`.
+`nice_plug` dependency, each voice running `UnisonOscillator ×3 → BiquadFilter → Envelope`.
 Each voice owns **two** `Envelope`s: the amp envelope (gates output) and a filter envelope
 that runs in lockstep and scales the cutoff by `2^(filter.env_amount * level)` octaves
 (`env_amount = 0`, the default, leaves the filter static). Params: `filter.env_amount` plus
@@ -124,5 +123,5 @@ front-end reusing `bridge`/`preset`/`tools` (see `AI_INTEGRATION_PLAN.md` "Futur
   it breaks host project compatibility.
 - Param `#[id]` strings are the host's stable handle for automation/presets; renaming one
   breaks saved state. Treat them as a public API.
-- `xtask/` is the standard `nih_plug_xtask` build helper; `cargo xtask bundle <name>` is the
+- `xtask/` is the standard `nice_plug_xtask` build helper; `cargo xtask bundle <name>` is the
   only supported way to produce distributable plugin bundles.

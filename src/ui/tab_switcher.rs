@@ -54,6 +54,7 @@ pub struct TabSwitcherData {
 
 pub enum TabSwitcherEvent {
     SetActiveTab(String),
+    #[cfg(test)]
     SetTabs(Vec<TabDefinition>),
 }
 
@@ -65,12 +66,13 @@ impl Model for TabSwitcherData {
                     self.active_tab_id = tab_id.clone();
                 }
             }
+            #[cfg(test)]
             TabSwitcherEvent::SetTabs(tabs) => {
                 self.tabs = tabs.clone();
-                if !self.tabs.iter().any(|t| t.id == self.active_tab_id) {
-                    if let Some(first) = self.tabs.first() {
-                        self.active_tab_id = first.id.clone();
-                    }
+                if !self.tabs.iter().any(|t| t.id == self.active_tab_id)
+                    && let Some(first) = self.tabs.first()
+                {
+                    self.active_tab_id = first.id.clone();
                 }
             }
         });
@@ -97,11 +99,11 @@ impl TabSwitcherData {
 pub struct TabSwitcher;
 
 impl TabSwitcher {
-    pub fn new<F>(
+    pub fn build<F>(
         cx: &mut Context,
         tabs: Vec<TabDefinition>,
         content_builder: F,
-    ) -> Handle<impl View>
+    ) -> Handle<'_, impl View>
     where
         F: 'static + Fn(&mut Context, &str, usize),
     {
@@ -135,24 +137,11 @@ impl TabSwitcher {
                     let active_index = data.get_active_tab_index();
                     let active_id = active_tab_id.get(cx);
                     VStack::new(cx, |cx| {
-                        content_builder(cx, &*active_id, active_index);
+                        content_builder(cx, &active_id, active_index);
                     })
                     .class("tabcontent");
                 },
             );
-        })
-    }
-
-    pub fn new_indexed<F>(
-        cx: &mut Context,
-        tabs: Vec<TabDefinition>,
-        content_builder: F,
-    ) -> Handle<'_, impl View>
-    where
-        F: 'static + Fn(&mut Context, usize),
-    {
-        Self::new(cx, tabs, move |cx, _tab_id, index| {
-            content_builder(cx, index)
         })
     }
 
@@ -173,18 +162,6 @@ impl TabSwitcher {
 
         handle
     }
-}
-
-macro_rules! tabs {
-    ($($id:expr => $label:expr),* $(,)?) => {
-        vec![$(TabDefinition::new($id, $label)),*]
-    };
-}
-
-macro_rules! tabs_with_width {
-    ($($id:expr => $label:expr => ($width:expr)),* $(,)?) => {
-        vec![$(TabDefinition::new($id, $label).with_width($width)),*]
-    };
 }
 
 #[cfg(test)]

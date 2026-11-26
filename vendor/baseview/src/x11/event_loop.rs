@@ -70,6 +70,7 @@ impl EventLoop {
 
         let xcb_fd = self.window.xcb_connection.conn.as_raw_fd();
 
+        let mut visible = true;
         let mut last_frame = Instant::now();
         self.event_loop_running = true;
 
@@ -108,11 +109,16 @@ impl EventLoop {
 
             // Check if the parents's handle was dropped (such as when the host
             // requested the window to close)
-            //
-            // FIXME: This will need to be changed from just setting an atomic to somehow
-            // synchronizing with the window being closed (using a synchronous channel, or
-            // by joining on the event loop thread).
             if let Some(parent_handle) = &self.parent_handle {
+                let requested = parent_handle.visible.load(std::sync::atomic::Ordering::Relaxed);
+                if requested != visible {
+                    use x11rb::protocol::xproto::ConnectionExt;
+                    let conn = &self.window.xcb_connection.conn;
+                    if requested { conn.map_window(self.window.window_id)?; }
+                    else { conn.unmap_window(self.window.window_id)?; }
+                    conn.flush()?;
+                    visible = requested;
+                }
                 if parent_handle.parent_did_drop() {
                     self.handle_must_close();
                     self.window.close_requested.set(false);

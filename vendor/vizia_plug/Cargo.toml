@@ -1,0 +1,15 @@
+[package]
+name = "vizia_plug"
+version = "0.1.0"
+edition = "2021"
+authors = ["George Atkinson <geom3trik@vizia.dev>"]
+license = "MIT"
+description = "An adapter to use VIZIA GUIs with Nice-plug"
+
+[dependencies]
+nice-plug = "0.4.2"
+vizia = { git = "https://github.com/vizia/vizia", rev = "ea8e7144f00877fd5978ff2eacdce7432b1ddd90", default-features = false, features = ["baseview", "clipboard", "x11"] }
+
+crossbeam = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+raw-window-handle = "0.5"
