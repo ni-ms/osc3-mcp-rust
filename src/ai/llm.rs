@@ -278,11 +278,6 @@ fn role_str(role: Role) -> &'static str {
     }
 }
 
-/// Kept as a narrow adapter for gateways accepting either JSON text or objects.
-fn parse_arguments(raw: &Value) -> Result<Value, String> {
-    tools::parse_arguments(raw)
-}
-
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -405,8 +400,6 @@ pub async fn run_conversation(
     ticket: JobTicket,
     client: &reqwest::Client,
 ) {
-    let model = cfg.request_model();
-
     // Seed the conversation: system prompt + the visible chat history (skip the
     // tool log lines, which aren't part of the model-visible turn structure).
     let mut messages: Vec<Value> = Vec::with_capacity(convo.len() + 1);
@@ -415,81 +408,83 @@ pub async fn run_conversation(
         messages.push(json!({ "role": role_str(*role), "content": text }));
     }
 
-    let mut executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::Chat);
+    let executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::Chat);
+    let reply =
+        match run_tool_rounds(client, cfg, &ticket, proxy, executor, messages, MAX_ROUNDS).await {
+            Ok(Completion::Reply(text)) if text.trim().is_empty() => "Done.".into(),
+            Ok(Completion::Reply(text)) => text,
+            Ok(Completion::RoundLimit) => {
+                "Stopped after too many tool calls — try a more specific request.".into()
+            }
+            Err(error) if ticket.is_current() => error,
+            Ok(Completion::Cancelled) | Err(_) => return,
+        };
+    let _ = proxy.emit(ChatEvent::Receive(ticket, reply));
+}
 
-    for _ in 0..MAX_ROUNDS {
-        // Bail out between rounds if the user pressed Stop. The UI already reset
-        // its "sending" state, so we exit quietly without another Receive.
+pub(crate) enum Completion {
+    Reply(String),
+    RoundLimit,
+    Cancelled,
+}
+
+pub(crate) async fn run_tool_rounds(
+    client: &reqwest::Client,
+    cfg: &AiConfig,
+    ticket: &JobTicket,
+    proxy: &mut ContextProxy,
+    mut executor: tools::ToolExecutor<'_>,
+    mut messages: Vec<Value>,
+    limit: usize,
+) -> Result<Completion, String> {
+    let model = cfg.request_model();
+    for _ in 0..limit {
         if !ticket.is_current() {
-            return;
+            return Ok(Completion::Cancelled);
         }
-
         let body = json!({
             "model": model,
             "messages": messages,
             "tools": tools::tool_schema(),
             "temperature": cfg.temperature,
         });
-
-        let payload = match request_response(client, cfg, &body, &ticket).await {
-            Ok(payload) => payload,
-            Err(error) => {
-                if ticket.is_current() {
-                    let _ = proxy.emit(ChatEvent::Receive(ticket.clone(), error));
-                }
-                return;
-            }
-        };
-
-        let message = payload["choices"][0]["message"].clone();
-        let tool_calls = message["tool_calls"]
+        let payload = request_response(client, cfg, &body, ticket).await?;
+        let message = &payload["choices"][0]["message"];
+        let calls = message["tool_calls"]
             .as_array()
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
-        let text = message["content"].as_str().unwrap_or("").to_string();
-
-        if tool_calls.is_empty() {
-            let reply = if text.trim().is_empty() {
-                "Done.".to_string()
-            } else {
-                text
-            };
-            let _ = proxy.emit(ChatEvent::Receive(ticket.clone(), reply));
-            return;
+        if calls.is_empty() {
+            return Ok(Completion::Reply(
+                message["content"].as_str().unwrap_or_default().to_owned(),
+            ));
         }
-
-        // Don't apply a fresh batch of parameter writes if the user stopped
-        // while the request was in flight.
         if !ticket.is_current() {
-            return;
+            return Ok(Completion::Cancelled);
         }
-
-        // Echo the assistant's tool-call turn verbatim, then append one tool
-        // result message per call (matched back by tool_call_id).
-        messages.push(message);
-
-        for call in &tool_calls {
-            let id = call["id"].as_str().unwrap_or_default();
-            let name = call["function"]["name"].as_str().unwrap_or_default();
-            let result = match parse_arguments(&call["function"]["arguments"]) {
-                Ok(args) => executor.dispatch(proxy, name, &args).await,
+        // Echo the complete assistant turn, including opaque provider metadata.
+        messages.push(message.clone());
+        for call in calls {
+            let function = &call["function"];
+            let result = match tools::parse_arguments(&function["arguments"]) {
+                Ok(args) => {
+                    executor
+                        .dispatch(proxy, function["name"].as_str().unwrap_or_default(), &args)
+                        .await
+                }
                 Err(error) => tools::CommandOutcome::Failed(error).value(),
             };
             if !ticket.is_current() {
-                return;
+                return Ok(Completion::Cancelled);
             }
             messages.push(json!({
                 "role": "tool",
-                "tool_call_id": id,
+                "tool_call_id": call["id"],
                 "content": result.to_string(),
             }));
         }
     }
-
-    let _ = proxy.emit(ChatEvent::Receive(
-        ticket.clone(),
-        "Stopped after too many tool calls — try a more specific request.".to_string(),
-    ));
+    Ok(Completion::RoundLimit)
 }
 
 #[cfg(test)]

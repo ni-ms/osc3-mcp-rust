@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use vizia_plug::vizia::prelude::*;
 
 use crate::SineParams;
-use crate::ai::llm::{AiConfig, request_response};
+use crate::ai::llm::{AiConfig, Completion, run_tool_rounds};
 use crate::ai::tools;
 
 use super::separate::Stem;
@@ -35,10 +35,6 @@ fn system_prompt() -> &'static str {
         "and unison width. Use get_state if helpful. When finished, reply with a one-line summary ",
         "of the patch you built."
     )
-}
-
-fn parse_arguments(raw: &Value) -> Result<Value, String> {
-    tools::parse_arguments(raw)
 }
 
 /// Run the AI match for `stem`. Always ends by emitting `MatchDone` so the UI
@@ -70,7 +66,6 @@ pub async fn match_cloud(
         ));
         return;
     }
-    let model = cfg.request_model();
 
     let wav = encode_wav_mono(&stem.samples, stem.sample_rate, UPLOAD_SR);
     let b64 = base64::engine::general_purpose::STANDARD.encode(&wav);
@@ -80,7 +75,7 @@ pub async fn match_cloud(
         stem.label
     );
 
-    let mut messages: Vec<Value> = vec![
+    let messages: Vec<Value> = vec![
         json!({ "role": "system", "content": system_prompt() }),
         json!({
             "role": "user",
@@ -91,75 +86,18 @@ pub async fn match_cloud(
         }),
     ];
 
-    let mut executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::AudioCopy);
-
-    for _ in 0..MAX_ROUNDS {
-        if !ticket.is_current() {
-            return;
-        }
-
-        let body = json!({
-            "model": model,
-            "messages": messages,
-            "tools": tools::tool_schema(),
-            "temperature": cfg.temperature,
-        });
-
-        let payload = match request_response(client, cfg, &body, &ticket).await {
-            Ok(payload) => payload,
-            Err(error) => {
-                if ticket.is_current() {
-                    let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), error));
-                }
-                return;
-            }
-        };
-
-        let message = payload["choices"][0]["message"].clone();
-        let tool_calls = message["tool_calls"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let text = message["content"].as_str().unwrap_or("").to_string();
-
-        if tool_calls.is_empty() {
-            let reply = if text.trim().is_empty() {
+    let executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::AudioCopy);
+    let reply =
+        match run_tool_rounds(client, cfg, &ticket, proxy, executor, messages, MAX_ROUNDS).await {
+            Ok(Completion::Reply(text)) if text.trim().is_empty() => {
                 format!("Matched \"{}\".", stem.label)
-            } else {
-                text
-            };
-            let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket.clone(), reply));
-            return;
-        }
-
-        if !ticket.is_current() {
-            return;
-        }
-
-        messages.push(message);
-
-        for call in &tool_calls {
-            let id = call["id"].as_str().unwrap_or_default();
-            let name = call["function"]["name"].as_str().unwrap_or_default();
-            let result = match parse_arguments(&call["function"]["arguments"]) {
-                Ok(args) => executor.dispatch(proxy, name, &args).await,
-                Err(error) => tools::CommandOutcome::Failed(error).value(),
-            };
-            if !ticket.is_current() {
-                return;
             }
-            messages.push(json!({
-                "role": "tool",
-                "tool_call_id": id,
-                "content": result.to_string(),
-            }));
-        }
-    }
-
-    let _ = proxy.emit(AudioCopyEvent::MatchDone(
-        ticket.clone(),
-        "Stopped after too many tool calls.".to_string(),
-    ));
+            Ok(Completion::Reply(text)) => text,
+            Ok(Completion::RoundLimit) => "Stopped after too many tool calls.".into(),
+            Err(error) if ticket.is_current() => error,
+            Ok(Completion::Cancelled) | Err(_) => return,
+        };
+    let _ = proxy.emit(AudioCopyEvent::MatchDone(ticket, reply));
 }
 
 /// Encode a mono `f32` buffer to a 16-bit PCM WAV byte vector, resampling to

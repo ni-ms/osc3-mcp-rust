@@ -81,15 +81,15 @@ fn chat_requests_post_the_payload_to_the_selected_provider_with_its_credentials(
 #[test]
 fn tool_arguments_parse_objects_and_reject_malformed_input() {
     assert_eq!(
-        parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)).unwrap(),
+        tools::parse_arguments(&json!(r#"{"parameter":"attack","value":"0.5"}"#)).unwrap(),
         json!({"parameter":"attack","value":"0.5"})
     );
     assert_eq!(
-        parse_arguments(&json!({"value": 3})).unwrap(),
+        tools::parse_arguments(&json!({"value": 3})).unwrap(),
         json!({"value": 3})
     );
     for raw in [json!(null), json!("bad"), json!("")] {
-        assert!(parse_arguments(&raw).is_err());
+        assert!(tools::parse_arguments(&raw).is_err());
     }
 }
 #[test]
