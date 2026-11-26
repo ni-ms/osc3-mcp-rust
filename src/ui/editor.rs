@@ -1,8 +1,8 @@
 use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
 use crate::parameter_access::emit_set;
-use crate::{FilterMode, OscillatorParams, SineParams, Waveform};
-use nice_plug::prelude::{EnumParam, Param};
+use crate::{AdsrParams, FilterMode, OscillatorParams, SineParams, Waveform};
+use nice_plug::prelude::{Enum, EnumParam, Param};
 use std::sync::Arc;
 use vizia_plug::vizia::prelude::*;
 use vizia_plug::widgets::param_base::ParamWidgetBase;
@@ -224,24 +224,6 @@ fn adjust_octave(
     emit_set(param, current + delta, &mut |event| cx.emit(event));
 }
 
-fn waveform_to_str(w: &Waveform) -> &'static str {
-    match w {
-        Waveform::Sine => "Sine",
-        Waveform::Square => "Square",
-        Waveform::Triangle => "Triangle",
-        Waveform::Sawtooth => "Sawtooth",
-    }
-}
-
-fn filter_mode_to_str(mode: &FilterMode) -> &'static str {
-    match mode {
-        FilterMode::LowPass => "Low Pass",
-        FilterMode::HighPass => "High Pass",
-        FilterMode::BandPass => "Band Pass",
-        FilterMode::Notch => "Notch",
-    }
-}
-
 pub fn octave_counter<L>(
     cx: &mut Context,
     params: L,
@@ -294,14 +276,31 @@ where
     .class("knob-stack")
 }
 
-fn waveform_dropdown<L>(
+fn waveform_to_str(w: &Waveform) -> &'static str {
+    match w {
+        Waveform::Sine => "Sine",
+        Waveform::Square => "Square",
+        Waveform::Triangle => "Triangle",
+        Waveform::Sawtooth => "Sawtooth",
+    }
+}
+
+fn filter_mode_to_str(mode: &FilterMode) -> &'static str {
+    match mode {
+        FilterMode::LowPass => "Low Pass",
+        FilterMode::HighPass => "High Pass",
+        FilterMode::BandPass => "Band Pass",
+        FilterMode::Notch => "Notch",
+    }
+}
+
+fn enum_dropdown<T: Enum + PartialEq + Copy + Send + Sync + 'static>(
     cx: &mut Context,
-    params: L,
-    map: impl Fn(&SineParams) -> &EnumParam<Waveform> + Copy + Send + Sync + 'static,
-) -> Handle<'_, impl View>
-where
-    L: Lens<Target = Arc<SineParams>> + Clone + 'static + Send + Sync,
-{
+    map: impl Fn(&SineParams) -> &EnumParam<T> + Copy + Send + Sync + 'static,
+    options: &'static [T],
+    label: fn(&T) -> &'static str,
+    width: f32,
+) {
     Dropdown::new(
         cx,
         {
@@ -310,7 +309,7 @@ where
                     HStack::new(cx, move |cx| {
                         Label::new(
                             cx,
-                            params.map(move |p| waveform_to_str(&map(p).value()).to_string()),
+                            Data::params.map(move |p| label(&map(p).value()).to_owned()),
                         )
                         .font_size(10.0)
                         .color(ColorPalette::TEXT_HIGH);
@@ -324,26 +323,21 @@ where
                     .padding_right(Pixels(10.0))
                 })
                 .class("dropdown-trigger")
-                .width(Pixels(96.0))
+                .width(Pixels(width))
                 .height(Pixels(26.0))
                 .on_press(move |cx| cx.emit(PopupEvent::Switch));
             }
         },
         move |cx| {
             VStack::new(cx, |cx| {
-                for option in [
-                    Waveform::Sine,
-                    Waveform::Square,
-                    Waveform::Triangle,
-                    Waveform::Sawtooth,
-                ] {
-                    Button::new(cx, |cx| Label::new(cx, waveform_to_str(&option)))
+                for &option in options {
+                    Button::new(cx, |cx| Label::new(cx, label(&option)))
                         .class("dropdown-option")
                         .width(Stretch(1.0))
                         .height(Pixels(24.0))
                         .on_press({
                             move |cx| {
-                                let p_arc = params.get(cx);
+                                let p_arc = Data::params.get(cx);
                                 let p = map(&p_arc);
                                 emit_set(p, option, &mut |event| cx.emit(event));
                                 cx.emit(PopupEvent::Close);
@@ -357,93 +351,25 @@ where
     )
     .class("synth-dropdown")
     .show_arrow(false)
-    .placement(Placement::Bottom)
-}
-
-fn filter_mode_dropdown<L>(
-    cx: &mut Context,
-    params: L,
-    map: impl Fn(&SineParams) -> &EnumParam<FilterMode> + Copy + Send + Sync + 'static,
-) -> Handle<'_, impl View>
-where
-    L: Lens<Target = Arc<SineParams>> + Clone + 'static + Send + Sync,
-{
-    Dropdown::new(
-        cx,
-        {
-            move |cx| {
-                Button::new(cx, |cx| {
-                    HStack::new(cx, move |cx| {
-                        Label::new(
-                            cx,
-                            params.map(move |p| filter_mode_to_str(&map(p).value()).to_string()),
-                        )
-                        .font_size(10.0)
-                        .color(ColorPalette::TEXT_HIGH);
-                        Label::new(cx, "▼")
-                            .font_size(8.0)
-                            .color(ColorPalette::TEXT_MED);
-                    })
-                    .gap(Pixels(6.0))
-                    .alignment(Alignment::Center)
-                    .padding_left(Pixels(10.0))
-                    .padding_right(Pixels(10.0))
-                })
-                .class("dropdown-trigger")
-                .width(Pixels(110.0))
-                .height(Pixels(26.0))
-                .on_press(move |cx| cx.emit(PopupEvent::Switch));
-            }
-        },
-        move |cx| {
-            VStack::new(cx, |cx| {
-                for option in [
-                    FilterMode::LowPass,
-                    FilterMode::HighPass,
-                    FilterMode::BandPass,
-                    FilterMode::Notch,
-                ] {
-                    Button::new(cx, |cx| Label::new(cx, filter_mode_to_str(&option)))
-                        .class("dropdown-option")
-                        .width(Stretch(1.0))
-                        .height(Pixels(24.0))
-                        .on_press({
-                            let opt = option;
-                            move |cx| {
-                                let p_arc = params.get(cx);
-                                let p = map(&p_arc);
-                                emit_set(p, opt, &mut |event| cx.emit(event));
-                                cx.emit(PopupEvent::Close);
-                            }
-                        });
-                }
-            })
-            .class("dropdown-list")
-            .height(Auto);
-        },
-    )
-    .class("synth-dropdown")
-    .show_arrow(false)
-    .placement(Placement::Bottom)
+    .placement(Placement::Bottom);
 }
 
 /// One labelled knob with a live value readout beneath it. Generic over the
 /// parameter type, so the same cell drives `FloatParam` and `IntParam` knobs.
 /// `accent` is the CSS class that tints the knob (e.g. `"accent-cyan"`).
-fn knob_cell<L, P, FMap>(cx: &mut Context, label: &str, accent: &str, params: L, map: FMap)
+fn knob_cell<P, FMap>(cx: &mut Context, label: &str, accent: &str, map: FMap)
 where
-    L: Lens<Target = Arc<SineParams>> + Clone + 'static + Send + Sync,
     P: Param + 'static,
     FMap: Fn(&Arc<SineParams>) -> &P + Copy + Send + Sync + 'static,
 {
     VStack::new(cx, |cx| {
         Label::new(cx, label).class("knob-label");
-        ParamKnob::new(cx, params, map)
+        ParamKnob::new(cx, Data::params, map)
             .size(Pixels(44.0))
             .class(accent);
         Label::new(
             cx,
-            ParamWidgetBase::make_lens(params, map, |p| {
+            ParamWidgetBase::make_lens(Data::params, map, |p| {
                 p.normalized_value_to_string(p.modulated_normalized_value(), true)
             }),
         )
@@ -487,40 +413,35 @@ fn create_osc_section(
                 HStack::new(cx, |cx| {
                     VStack::new(cx, |cx| {
                         Label::new(cx, "SHAPE").class("knob-label");
-                        waveform_dropdown(cx, Data::params, move |p| &osc(p).waveform);
+                        enum_dropdown(
+                            cx,
+                            move |p| &osc(p).waveform,
+                            &[
+                                Waveform::Sine,
+                                Waveform::Square,
+                                Waveform::Triangle,
+                                Waveform::Sawtooth,
+                            ],
+                            waveform_to_str,
+                            96.0,
+                        );
                     })
                     .class("knob-stack");
                     octave_counter(cx, Data::params, move |p| &osc(p).octave);
-                    knob_cell(cx, "FREQ", accent_class, Data::params, move |p| {
-                        &osc(p).frequency
-                    });
-                    knob_cell(cx, "DETUNE", accent_class, Data::params, move |p| {
-                        &osc(p).detune
-                    });
-                    knob_cell(cx, "PHASE", accent_class, Data::params, move |p| {
-                        &osc(p).phase
-                    });
-                    knob_cell(cx, "LEVEL", accent_class, Data::params, move |p| {
-                        &osc(p).gain
-                    });
+                    knob_cell(cx, "FREQ", accent_class, move |p| &osc(p).frequency);
+                    knob_cell(cx, "DETUNE", accent_class, move |p| &osc(p).detune);
+                    knob_cell(cx, "PHASE", accent_class, move |p| &osc(p).phase);
+                    knob_cell(cx, "LEVEL", accent_class, move |p| &osc(p).gain);
                 })
                 .gap(Pixels(16.0))
                 .alignment(Alignment::Center);
             }
             "unison" => {
                 HStack::new(cx, |cx| {
-                    knob_cell(cx, "VOICES", accent_class, Data::params, move |p| {
-                        &osc(p).unison_voices
-                    });
-                    knob_cell(cx, "DETUNE", accent_class, Data::params, move |p| {
-                        &osc(p).unison_detune
-                    });
-                    knob_cell(cx, "BLEND", accent_class, Data::params, move |p| {
-                        &osc(p).unison_blend
-                    });
-                    knob_cell(cx, "GAIN", accent_class, Data::params, move |p| {
-                        &osc(p).unison_volume
-                    });
+                    knob_cell(cx, "VOICES", accent_class, move |p| &osc(p).unison_voices);
+                    knob_cell(cx, "DETUNE", accent_class, move |p| &osc(p).unison_detune);
+                    knob_cell(cx, "BLEND", accent_class, move |p| &osc(p).unison_blend);
+                    knob_cell(cx, "GAIN", accent_class, move |p| &osc(p).unison_volume);
                 })
                 .gap(Pixels(16.0))
                 .alignment(Alignment::Center);
@@ -531,6 +452,103 @@ fn create_osc_section(
     })
     .class("module-card")
     .height(Pixels(174.0));
+}
+
+fn oscillator_panel(cx: &mut Context) {
+    VStack::new(cx, |cx| {
+        create_osc_section(
+            cx,
+            "OSCILLATOR 1",
+            ColorPalette::OSC1_ACCENT,
+            ACCENT_OSC1,
+            |p| &p.osc1,
+        );
+        create_osc_section(
+            cx,
+            "OSCILLATOR 2",
+            ColorPalette::OSC2_ACCENT,
+            ACCENT_OSC2,
+            |p| &p.osc2,
+        );
+        create_osc_section(
+            cx,
+            "OSCILLATOR 3",
+            ColorPalette::OSC3_ACCENT,
+            ACCENT_OSC3,
+            |p| &p.osc3,
+        );
+    })
+    .gap(Pixels(12.0))
+    .height(Auto);
+}
+
+fn filter_panel(cx: &mut Context) {
+    VStack::new(cx, |cx| {
+        VStack::new(cx, |cx| {
+            module_header(cx, "FILTER ENGINE", ColorPalette::FILTER_ACCENT);
+            HStack::new(cx, |cx| {
+                VStack::new(cx, |cx| {
+                    Label::new(cx, "MODE").class("knob-label");
+                    enum_dropdown(
+                        cx,
+                        |p| &p.filter.mode,
+                        &[
+                            FilterMode::LowPass,
+                            FilterMode::HighPass,
+                            FilterMode::BandPass,
+                            FilterMode::Notch,
+                        ],
+                        filter_mode_to_str,
+                        110.0,
+                    );
+                })
+                .class("knob-stack");
+                knob_cell(cx, "CUTOFF", ACCENT_FILTER, |p| &p.filter.cutoff);
+                knob_cell(cx, "RES", ACCENT_FILTER, |p| &p.filter.resonance);
+                knob_cell(cx, "DRIVE", ACCENT_FILTER, |p| &p.filter.drive);
+            })
+            .gap(Pixels(16.0))
+            .alignment(Alignment::Center);
+        })
+        .class("module-card");
+    })
+    .gap(Pixels(12.0));
+}
+
+fn envelope_panel(cx: &mut Context) {
+    VStack::new(cx, |cx| {
+        VStack::new(cx, |cx| {
+            module_header(cx, "AMPLITUDE ENVELOPE", ColorPalette::ENV_ACCENT);
+            HStack::new(cx, |cx| {
+                envelope_knobs(cx, ACCENT_DEFAULT, |p| &p.adsr);
+            })
+            .gap(Pixels(16.0))
+            .alignment(Alignment::Center);
+        })
+        .class("module-card");
+
+        // Filter envelope: same ADSR shape, plus a bipolar
+        // AMOUNT (octaves) that sets how far it sweeps the
+        // cutoff. AMOUNT = 0 leaves the filter static.
+        VStack::new(cx, |cx| {
+            module_header(cx, "FILTER ENVELOPE", ColorPalette::FILTER_ACCENT);
+            HStack::new(cx, |cx| {
+                knob_cell(cx, "AMOUNT", ACCENT_FILTER, |p| &p.filter.env_amount);
+                envelope_knobs(cx, ACCENT_FILTER, |p| &p.filter_env);
+            })
+            .gap(Pixels(16.0))
+            .alignment(Alignment::Center);
+        })
+        .class("module-card");
+    })
+    .gap(Pixels(12.0));
+}
+
+fn envelope_knobs(cx: &mut Context, accent: &str, env: fn(&SineParams) -> &AdsrParams) {
+    knob_cell(cx, "ATTACK", accent, move |p| &env(p).attack);
+    knob_cell(cx, "DECAY", accent, move |p| &env(p).decay);
+    knob_cell(cx, "SUSTAIN", accent, move |p| &env(p).sustain);
+    knob_cell(cx, "RELEASE", accent, move |p| &env(p).release);
 }
 
 pub(crate) fn create(
@@ -600,112 +618,9 @@ pub(crate) fn create(
 
             TabSwitcher::build(cx, main_tabs, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
-                    "oscillators" => {
-                        VStack::new(cx, |cx| {
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 1",
-                                ColorPalette::OSC1_ACCENT,
-                                ACCENT_OSC1,
-                                |p| &p.osc1,
-                            );
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 2",
-                                ColorPalette::OSC2_ACCENT,
-                                ACCENT_OSC2,
-                                |p| &p.osc2,
-                            );
-                            create_osc_section(
-                                cx,
-                                "OSCILLATOR 3",
-                                ColorPalette::OSC3_ACCENT,
-                                ACCENT_OSC3,
-                                |p| &p.osc3,
-                            );
-                        })
-                        .gap(Pixels(12.0))
-                        .height(Auto);
-                    }
-                    "filters_fx" => {
-                        VStack::new(cx, |cx| {
-                            VStack::new(cx, |cx| {
-                                module_header(cx, "FILTER ENGINE", ColorPalette::FILTER_ACCENT);
-                                HStack::new(cx, |cx| {
-                                    VStack::new(cx, |cx| {
-                                        Label::new(cx, "MODE").class("knob-label");
-                                        filter_mode_dropdown(cx, Data::params, |p| &p.filter.mode);
-                                    })
-                                    .class("knob-stack");
-                                    knob_cell(cx, "CUTOFF", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter.cutoff
-                                    });
-                                    knob_cell(cx, "RES", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter.resonance
-                                    });
-                                    knob_cell(cx, "DRIVE", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter.drive
-                                    });
-                                })
-                                .gap(Pixels(16.0))
-                                .alignment(Alignment::Center);
-                            })
-                            .class("module-card");
-                        })
-                        .gap(Pixels(12.0));
-                    }
-                    "envelope" => {
-                        VStack::new(cx, |cx| {
-                            VStack::new(cx, |cx| {
-                                module_header(cx, "AMPLITUDE ENVELOPE", ColorPalette::ENV_ACCENT);
-                                HStack::new(cx, |cx| {
-                                    knob_cell(cx, "ATTACK", ACCENT_DEFAULT, Data::params, |p| {
-                                        &p.adsr.attack
-                                    });
-                                    knob_cell(cx, "DECAY", ACCENT_DEFAULT, Data::params, |p| {
-                                        &p.adsr.decay
-                                    });
-                                    knob_cell(cx, "SUSTAIN", ACCENT_DEFAULT, Data::params, |p| {
-                                        &p.adsr.sustain
-                                    });
-                                    knob_cell(cx, "RELEASE", ACCENT_DEFAULT, Data::params, |p| {
-                                        &p.adsr.release
-                                    });
-                                })
-                                .gap(Pixels(16.0))
-                                .alignment(Alignment::Center);
-                            })
-                            .class("module-card");
-
-                            // Filter envelope: same ADSR shape, plus a bipolar
-                            // AMOUNT (octaves) that sets how far it sweeps the
-                            // cutoff. AMOUNT = 0 leaves the filter static.
-                            VStack::new(cx, |cx| {
-                                module_header(cx, "FILTER ENVELOPE", ColorPalette::FILTER_ACCENT);
-                                HStack::new(cx, |cx| {
-                                    knob_cell(cx, "AMOUNT", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter.env_amount
-                                    });
-                                    knob_cell(cx, "ATTACK", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter_env.attack
-                                    });
-                                    knob_cell(cx, "DECAY", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter_env.decay
-                                    });
-                                    knob_cell(cx, "SUSTAIN", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter_env.sustain
-                                    });
-                                    knob_cell(cx, "RELEASE", ACCENT_FILTER, Data::params, |p| {
-                                        &p.filter_env.release
-                                    });
-                                })
-                                .gap(Pixels(16.0))
-                                .alignment(Alignment::Center);
-                            })
-                            .class("module-card");
-                        })
-                        .gap(Pixels(12.0));
-                    }
+                    "oscillators" => oscillator_panel(cx),
+                    "filters_fx" => filter_panel(cx),
+                    "envelope" => envelope_panel(cx),
                     "ai" => {
                         crate::ai::chat_ui::chat_panel(cx);
                     }
