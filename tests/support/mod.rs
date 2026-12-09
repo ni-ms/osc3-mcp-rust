@@ -141,64 +141,76 @@ pub fn render(synth: &mut SineSynth, len: usize, events: Vec<NoteEvent<()>>) -> 
 }
 
 use serde_json::Value;
+
+fn accept_with_deadline(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "mock server did not receive request"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    }
+}
+
+fn content_length(header: &str) -> usize {
+    header
+        .lines()
+        .find_map(|line| {
+            line.to_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse().unwrap())
+        })
+        .unwrap()
+}
+
+fn read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    let mut scratch = [0; 4096];
+    let (header_end, content_len) = loop {
+        let n = stream.read(&mut scratch).unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&scratch[..n]);
+        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&bytes[..end]);
+            assert!(header.starts_with("POST /v1/chat/completions "));
+            break (end + 4, content_length(&header));
+        }
+    };
+    while bytes.len() < header_end + content_len {
+        let n = stream.read(&mut scratch).unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&scratch[..n]);
+    }
+    bytes[header_end..header_end + content_len].to_vec()
+}
+
 // Local HTTP fixture exercises the real async conversation loop and dispatcher.
 // No external service, credentials, or model is used.
 pub fn mock_chat_server(
     responses: Vec<(u16, String)>,
 ) -> (String, std::thread::JoinHandle<Vec<Value>>) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let worker = std::thread::spawn(move || {
         let mut requests = vec![];
         for (status, body) in responses {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(
-                            std::time::Instant::now() < deadline,
-                            "mock server did not receive request"
-                        );
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    Err(e) => panic!("accept: {e}"),
-                }
-            };
+            let mut stream = accept_with_deadline(&listener);
             stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
-            let mut bytes = vec![];
-            let mut scratch = [0; 4096];
-            let (header_end, content_len) = loop {
-                let n = stream.read(&mut scratch).unwrap();
-                assert!(n > 0);
-                bytes.extend_from_slice(&scratch[..n]);
-                if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let header = String::from_utf8_lossy(&bytes[..end]);
-                    assert!(header.starts_with("POST /v1/chat/completions "));
-                    let len: usize = header
-                        .lines()
-                        .find_map(|line| {
-                            line.to_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse().unwrap())
-                        })
-                        .unwrap();
-                    break (end + 4, len);
-                }
-            };
-            while bytes.len() < header_end + content_len {
-                let n = stream.read(&mut scratch).unwrap();
-                assert!(n > 0);
-                bytes.extend_from_slice(&scratch[..n]);
-            }
-            requests.push(
-                serde_json::from_slice(&bytes[header_end..header_end + content_len]).unwrap(),
-            );
+            let request = read_request(&mut stream);
+            requests.push(serde_json::from_slice(&request).unwrap());
             write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
         requests

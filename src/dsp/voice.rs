@@ -1,6 +1,6 @@
 use super::envelope::Envelope;
 use super::filter::BiquadFilter;
-use super::oscillator::UnisonOscillator;
+use super::oscillator::{OscSample, UnisonOscillator};
 use crate::params::{OscillatorParams, SineParams};
 use crate::{FilterMode, Waveform};
 
@@ -232,14 +232,14 @@ impl Voice {
 
 fn render_osc(osc: &mut UnisonOscillator, fr: &OscFrame, base_freq: f32, sample_rate: f32) -> f32 {
     let freq = base_freq * fr.octave_mult * fr.freq_ratio * fr.detune_mult;
-    osc.process(
-        fr.waveform,
-        freq,
-        fr.unison_detune,
-        fr.phase,
-        fr.blend,
+    osc.process(&OscSample {
+        waveform: fr.waveform,
+        base_freq: freq,
+        detune_cents: fr.unison_detune,
+        phase_offset: fr.phase,
+        blend: fr.blend,
         sample_rate,
-    ) * fr.volume
+    }) * fr.volume
         * fr.gain
 }
 

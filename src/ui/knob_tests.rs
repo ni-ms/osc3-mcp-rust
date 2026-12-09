@@ -15,17 +15,21 @@ fn knob_draws_value_hover_and_body_only_when_space_permits() {
         let mut surface = vg::surfaces::raster_n32_premul((48, 48)).unwrap();
         paint_knob(
             surface.canvas(),
-            BoundingBox {
-                x: 1.,
-                y: 1.,
-                w: size,
-                h: size,
+            &KnobPaint {
+                bounds: BoundingBox {
+                    x: 1.,
+                    y: 1.,
+                    w: size,
+                    h: size,
+                },
+                value,
+                hovered: hover,
+                opacity: 1.,
             },
-            value,
-            hover,
-            1.,
-            vg::Color::GRAY,
-            vg::Color::BLUE,
+            &KnobColors {
+                track: vg::Color::GRAY,
+                accent: vg::Color::BLUE,
+            },
         );
         surface.peek_pixels().unwrap().bytes().unwrap().to_vec()
     }

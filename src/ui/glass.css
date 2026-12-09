@@ -24,7 +24,8 @@
 
 .app-title { color: #241747; font-size: 25px; font-weight: 800; width: auto; }
 .header .tabbar {
-    width: 376px;
+    /* Four equal 86px tabs + 3 gaps + 2x4px padding. */
+    width: 364px;
     background-color: rgba(250,248,255,0.65);
     border: 1px solid white;
     corner-radius: 16px;
@@ -37,9 +38,10 @@
 .meter-caption, .audition-hint { color: #554768; font-size: 10px; }
 .audition-panel { background-color: rgba(245,244,255,0.56); border: 1px solid white; corner-radius: 12px; }
 .audition-heading { color: #35264d; font-weight: 700; font-size: 11px; }
-.knob-stack { alignment: center; width: auto; gap: 2px; }
+.knob-stack { alignment: center; width: 72px; gap: 2px; }
 .glass-card .knob-label, .glass-card .knob-value { color: #40334f; font-size: 10px; text-align: center; width: 72px; }
 .knob-label { font-weight: 700; }
+.card-header { height: 28px; gap: 8px; alignment: center; }
 dropdown.synth-dropdown popup { height: auto; z-index: 100; background-color: #f2edfc; border: 1px solid white; corner-radius: 6px; }
 .dropdown-list { padding: 4px; gap: 2px; background-color: #f2edfc; corner-radius: 6px; }
 button.dropdown-option { background-color: transparent; border-width: 0px; alignment: center; }
@@ -49,3 +51,21 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
 .chat-root, .ac-root { background-color: rgba(248,245,255,0.64); }
 
 .glass-card .axis-label { font-size: 10px; color: #56476f; }
+
+.fx-card { min-height: 168px; }
+.fx-knobs { alignment: center; gap: 16px; }
+.glass-card label.fx-toggle {
+    width: 50px;
+    height: 20px;
+    corner-radius: 10px;
+    background-color: #d9d3ee;
+    border: 1px solid #ffffff;
+    color: #4a3d66;
+    font-size: 10px;
+    font-weight: 700;
+    text-align: center;
+    alignment: center;
+}
+.glass-card label.fx-toggle.on { background-color: #6d4fc4; color: #ffffff; }
+.glass-card label.fx-toggle:hover { background-color: #c9bff0; }
+.glass-card label.fx-toggle.on:hover { background-color: #7d5fd4; }

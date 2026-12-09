@@ -3,7 +3,7 @@ use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
 use crate::parameter_access::emit_set;
 use crate::{AdsrParams, FilterMode, OscillatorParams, SineParams, Waveform};
-use nice_plug::prelude::{Enum, EnumParam, Param};
+use nice_plug::prelude::{BoolParam, Enum, EnumParam, Param};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use vizia_plug::vizia::prelude::*;
@@ -19,6 +19,12 @@ impl ColorPalette {
 /// Per-oscillator knob accent classes (defined in `knob::KNOB_CSS`).
 const ACCENT_FILTER: &str = "accent-purple";
 const ACCENT_DEFAULT: &str = "accent-indigo";
+/// Per-effect knob accents, reusing the same `knob::KNOB_CSS` classes.
+const ACCENT_FX_DIST: &str = "accent-rose";
+const ACCENT_FX_FLANGER: &str = "accent-cyan";
+const ACCENT_FX_CHORUS: &str = "accent-emerald";
+const ACCENT_FX_DELAY: &str = "accent-indigo";
+const ACCENT_FX_REVERB: &str = "accent-purple";
 
 #[derive(Lens)]
 struct Data {
@@ -135,6 +141,16 @@ fn knob_cell(
     .class("knob-stack");
 }
 
+/// A glass-card header: title on the left, controls on the right, one row high.
+fn card_header(cx: &mut Context, title: &str, controls: impl FnOnce(&mut Context)) {
+    HStack::new(cx, |cx| {
+        Label::new(cx, title).class("glass-title");
+        Element::new(cx).width(Stretch(1.0));
+        controls(cx);
+    })
+    .class("card-header");
+}
+
 fn slider_row<P: Param + 'static>(
     cx: &mut Context,
     label: &str,
@@ -169,9 +185,7 @@ fn glass_oscillator(
     osc: fn(&SineParams) -> &OscillatorParams,
 ) {
     VStack::new(cx, |cx| {
-        HStack::new(cx, |cx| {
-            Label::new(cx, title).class("glass-title");
-            Element::new(cx).width(Stretch(1.0));
+        card_header(cx, title, |cx| {
             enum_dropdown(
                 cx,
                 move |p| &osc(p).waveform,
@@ -184,9 +198,7 @@ fn glass_oscillator(
                 waveform_to_str,
                 96.0,
             );
-        })
-        .height(Pixels(28.0))
-        .alignment(Alignment::Center);
+        });
         let inputs = Data::params.map(move |p| {
             let osc = osc(p);
             (
@@ -251,9 +263,7 @@ fn oscillator_panel(cx: &mut Context) {
 fn filter_panel(cx: &mut Context) {
     let rate = Data::sample_rate.get(cx);
     VStack::new(cx, |cx| {
-        HStack::new(cx, |cx| {
-            Label::new(cx, "Filter").class("glass-title");
-            Element::new(cx).width(Stretch(1.0));
+        card_header(cx, "Filter", |cx| {
             enum_dropdown(
                 cx,
                 |p| &p.filter.mode,
@@ -266,8 +276,7 @@ fn filter_panel(cx: &mut Context) {
                 filter_mode_to_str,
                 108.0,
             );
-        })
-        .height(Pixels(26.0));
+        });
         Binding::new(
             cx,
             Data::params.map(move |p| {
@@ -288,7 +297,7 @@ fn filter_panel(cx: &mut Context) {
                     let db = filter.magnitude_db(20.0 * (top / 20.0).powf(x));
                     (18.0 - db.clamp(-42.0, 18.0)) / 60.0
                 });
-                Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 58.0);
+                Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 56.0);
                 HStack::new(cx, |cx| {
                     Label::new(cx, "20 Hz").class("axis-label");
                     Element::new(cx).width(Stretch(1.0));
@@ -310,9 +319,7 @@ fn filter_panel(cx: &mut Context) {
 
 fn envelope_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
-        Label::new(cx, "Envelope")
-            .class("glass-title")
-            .height(Pixels(22.0));
+        card_header(cx, "Envelope", |_| {});
         TabSwitcher::build(
             cx,
             vec![
@@ -354,7 +361,7 @@ fn envelope_panel(cx: &mut Context) {
                             };
                             0.94 - 0.88 * level
                         });
-                        Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 46.0);
+                        Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 40.0);
                     },
                 );
                 HStack::new(cx, |cx| {
@@ -378,14 +385,156 @@ fn envelope_knobs(cx: &mut Context, accent: &str, env: fn(&SineParams) -> &AdsrP
     knob_cell(cx, "RELEASE", accent, move |p| &env(p).release);
 }
 
+/// Horizontal row of effect knobs.
+fn fx_knobs(cx: &mut Context, content: impl FnOnce(&mut Context)) {
+    HStack::new(cx, content).class("fx-knobs");
+}
+
+/// A clickable ON/OFF pill bound to a `BoolParam`.
+///
+/// Like the other parameter widgets, the label and `on` class are updated when
+/// the pill is pressed; they do not observe host automation while the editor is
+/// open.
+fn effect_toggle(
+    cx: &mut Context,
+    map: impl Fn(&Arc<SineParams>) -> &BoolParam + Copy + Send + Sync + 'static,
+) {
+    let on = map(&Data::params.get(cx)).value();
+    Label::new(cx, if on { "ON" } else { "OFF" })
+        .class("fx-toggle")
+        .toggle_class("on", on)
+        .cursor(CursorIcon::Hand)
+        .on_press(move |cx| {
+            let params = Data::params.get(cx);
+            let param = map(&params);
+            let next = !param.value();
+            emit_set(param, next, &mut |event| cx.emit(event));
+            cx.set_text(if next { "ON" } else { "OFF" });
+            cx.toggle_class("on", next);
+        });
+}
+
+/// One glass card per effect: title, bypass toggle, then the effect's knobs.
+fn effect_card(
+    cx: &mut Context,
+    title: &str,
+    on: impl Fn(&Arc<SineParams>) -> &BoolParam + Copy + Send + Sync + 'static,
+    knobs: impl FnOnce(&mut Context),
+) {
+    VStack::new(cx, move |cx| {
+        card_header(cx, title, |cx| effect_toggle(cx, on));
+        knobs(cx);
+    })
+    .class("glass-card")
+    .class("fx-card")
+    .width(Stretch(1.0));
+}
+
+fn distortion_card(cx: &mut Context) {
+    effect_card(
+        cx,
+        "Distortion",
+        |p| &p.effects.dist_on,
+        |cx| {
+            fx_knobs(cx, |cx| {
+                knob_cell(cx, "DRIVE", ACCENT_FX_DIST, |p| &p.effects.dist_drive);
+                knob_cell(cx, "MIX", ACCENT_FX_DIST, |p| &p.effects.dist_mix);
+            });
+        },
+    );
+}
+
+fn flanger_card(cx: &mut Context) {
+    effect_card(
+        cx,
+        "Flanger",
+        |p| &p.effects.flanger_on,
+        |cx| {
+            fx_knobs(cx, |cx| {
+                knob_cell(cx, "RATE", ACCENT_FX_FLANGER, |p| &p.effects.flanger_rate);
+                knob_cell(cx, "DEPTH", ACCENT_FX_FLANGER, |p| &p.effects.flanger_depth);
+                knob_cell(cx, "FEEDBACK", ACCENT_FX_FLANGER, |p| {
+                    &p.effects.flanger_feedback
+                });
+                knob_cell(cx, "MIX", ACCENT_FX_FLANGER, |p| &p.effects.flanger_mix);
+            });
+        },
+    );
+}
+
+fn chorus_card(cx: &mut Context) {
+    effect_card(
+        cx,
+        "Chorus",
+        |p| &p.effects.chorus_on,
+        |cx| {
+            fx_knobs(cx, |cx| {
+                knob_cell(cx, "RATE", ACCENT_FX_CHORUS, |p| &p.effects.chorus_rate);
+                knob_cell(cx, "DEPTH", ACCENT_FX_CHORUS, |p| &p.effects.chorus_depth);
+                knob_cell(cx, "MIX", ACCENT_FX_CHORUS, |p| &p.effects.chorus_mix);
+            });
+        },
+    );
+}
+
+fn delay_card(cx: &mut Context) {
+    effect_card(
+        cx,
+        "Delay",
+        |p| &p.effects.delay_on,
+        |cx| {
+            fx_knobs(cx, |cx| {
+                knob_cell(cx, "TIME", ACCENT_FX_DELAY, |p| &p.effects.delay_time);
+                knob_cell(cx, "FEEDBACK", ACCENT_FX_DELAY, |p| {
+                    &p.effects.delay_feedback
+                });
+                knob_cell(cx, "MIX", ACCENT_FX_DELAY, |p| &p.effects.delay_mix);
+            });
+        },
+    );
+}
+
+fn reverb_card(cx: &mut Context) {
+    effect_card(
+        cx,
+        "Reverb",
+        |p| &p.effects.reverb_on,
+        |cx| {
+            fx_knobs(cx, |cx| {
+                knob_cell(cx, "SIZE", ACCENT_FX_REVERB, |p| &p.effects.reverb_size);
+                knob_cell(cx, "DAMP", ACCENT_FX_REVERB, |p| &p.effects.reverb_damp);
+                knob_cell(cx, "MIX", ACCENT_FX_REVERB, |p| &p.effects.reverb_mix);
+            });
+        },
+    );
+}
+
+/// The Effects main tab: one card per effect in the chain.
+fn effects_panel(cx: &mut Context) {
+    VStack::new(cx, |cx| {
+        HStack::new(cx, |cx| {
+            distortion_card(cx);
+            flanger_card(cx);
+        })
+        .gap(Pixels(10.0));
+        HStack::new(cx, |cx| {
+            chorus_card(cx);
+            delay_card(cx);
+            reverb_card(cx);
+        })
+        .gap(Pixels(10.0));
+    })
+    .gap(Pixels(10.0));
+}
+
 pub(crate) fn create(
     params: Arc<SineParams>,
     peak: Arc<PeakMeter>,
     sample_rate: Arc<AtomicU32>,
     preview: Arc<crate::audio_copy::PreviewPlayer>,
     audition_note: Arc<super::keyboard::AuditionNote>,
-    editor_state: Arc<ViziaState>,
 ) -> Option<vizia_plug::ViziaEditor> {
+    let editor_state = params.editor_state.clone();
     create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
         cx.add_stylesheet(super::knob::KNOB_CSS).ok();
         cx.add_stylesheet(super::meter::METER_CSS).ok();
@@ -416,9 +565,10 @@ pub(crate) fn create(
 
         VStack::new(cx, move |cx| {
             let main_tabs = vec![
-                TabDefinition::new("synth", "Synth"),
-                TabDefinition::new("ai", "AI Assist"),
-                TabDefinition::new("audio_copy", "Audio Copy"),
+                TabDefinition::new("synth", "Synth").with_width(86.0),
+                TabDefinition::new("effects", "Effects").with_width(86.0),
+                TabDefinition::new("ai", "AI Assist").with_width(86.0),
+                TabDefinition::new("audio_copy", "Audio Copy").with_width(86.0),
             ];
 
             super::tab_switcher::TabSwitcherData::new(main_tabs).build(cx);
@@ -459,6 +609,9 @@ pub(crate) fn create(
                             envelope_panel(cx);
                         })
                         .gap(Pixels(10.0));
+                    }
+                    "effects" => {
+                        effects_panel(cx);
                     }
                     "ai" => {
                         crate::ai::chat_ui::chat_panel(cx);
@@ -504,6 +657,23 @@ mod tests {
     use vizia_plug::vizia::{backend::BackendContext, events::EventManager};
 
     #[test]
+    fn editor_stylesheets_parse() {
+        let mut cx = Context::new();
+        for sheet in [
+            crate::ui::knob::KNOB_CSS,
+            crate::ui::meter::METER_CSS,
+            crate::ui::tab_switcher::TABSWITCHER_THEME,
+            crate::ai::chat_ui::CHAT_STYLES,
+            crate::audio_copy::AUDIO_COPY_STYLES,
+            SETTINGS_CSS,
+            include_str!("glass.css"),
+        ] {
+            cx.add_stylesheet(sheet)
+                .expect("editor stylesheet is valid CSS");
+        }
+    }
+
+    #[test]
     fn details_switch_independently_and_expose_filter_amount() {
         let mut backend = BackendContext::new(Context::new());
         let cx = backend.context();
@@ -539,5 +709,26 @@ mod tests {
         }
         assert_eq!(count(&mut backend, "knob-stack"), 8);
         assert_eq!(count(&mut backend, "slider-row"), 14);
+    }
+
+    #[test]
+    fn effects_panel_renders_one_card_and_toggle_per_effect() {
+        let mut backend = BackendContext::new(Context::new());
+        let cx = backend.context();
+        cx.windows.insert(Entity::root(), Default::default());
+        Data {
+            params: Default::default(),
+            sample_rate: Arc::new(AtomicU32::new(48000_f32.to_bits())),
+        }
+        .build(cx);
+        effects_panel(cx);
+        let count = |backend: &mut BackendContext, class: &str| {
+            EventContext::new(backend.context())
+                .get_entities_by_class(class)
+                .len()
+        };
+        assert_eq!(count(&mut backend, "fx-card"), 5);
+        assert_eq!(count(&mut backend, "fx-toggle"), 5);
+        assert_eq!(count(&mut backend, "knob-stack"), 15);
     }
 }

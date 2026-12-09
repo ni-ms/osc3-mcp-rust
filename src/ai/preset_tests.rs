@@ -4,7 +4,7 @@ use nice_plug::prelude::Params;
 
 // The historical preset application order is an independent contract, rather
 // than an expected value constructed from the new parameter catalog.
-const PRESET_HOST_ORDER: [&str; 43] = [
+const PRESET_HOST_ORDER: [&str; 63] = [
     "osc1_waveform",
     "osc1_freq",
     "osc1_detune",
@@ -48,10 +48,30 @@ const PRESET_HOST_ORDER: [&str; 43] = [
     "fenv_decay",
     "fenv_sustain",
     "fenv_release",
+    "fx_dist_on",
+    "fx_dist_drive",
+    "fx_dist_mix",
+    "fx_fl_on",
+    "fx_fl_rate",
+    "fx_fl_depth",
+    "fx_fl_fb",
+    "fx_fl_mix",
+    "fx_ch_on",
+    "fx_ch_rate",
+    "fx_ch_depth",
+    "fx_ch_mix",
+    "fx_dly_on",
+    "fx_dly_time",
+    "fx_dly_fb",
+    "fx_dly_mix",
+    "fx_rev_on",
+    "fx_rev_size",
+    "fx_rev_damp",
+    "fx_rev_mix",
 ];
 
 fn gesture_trace(params: &SineParams, events: &[RawParamEvent]) -> Vec<(String, f32)> {
-    assert_eq!(events.len(), 43 * 3);
+    assert_eq!(events.len(), 63 * 3);
     let ids = params.param_map();
     events
         .as_chunks::<3>()
@@ -339,6 +359,23 @@ fn v1_presets_receive_filter_envelope_defaults() {
         (0.0, 0.01, 0.5, 0.7, 1.0)
     );
 }
+#[test]
+fn presets_without_effects_fields_load_bypassed_defaults() {
+    let mut value = serde_json::to_value(PresetData::capture(&SineParams::default())).unwrap();
+    let object = value.as_object_mut().unwrap();
+    for name in PRESET_HOST_ORDER
+        .iter()
+        .filter(|name| name.starts_with("fx_"))
+    {
+        object.remove(*name);
+    }
+    let loaded: PresetData = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        serde_json::to_value(loaded).unwrap(),
+        serde_json::to_value(PresetData::capture(&SineParams::default())).unwrap()
+    );
+}
+
 #[test]
 fn preset_names_cannot_escape_storage_directory() {
     let dir = TempDir::new();

@@ -203,7 +203,7 @@ fn uploaded_tone_produces_a_matched_preset_that_round_trips() {
     restored
         .apply(&SineParams::default(), &mut |e| events.push(e))
         .unwrap();
-    assert_eq!(events.len(), 129);
+    assert_eq!(events.len(), crate::parameter_access::CATALOG.len() * 3);
     assert_eq!(restored.name, "AudioCopy — Bass");
 }
 

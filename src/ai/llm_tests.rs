@@ -100,12 +100,14 @@ fn cancelled_conversation_sends_no_request_or_events() {
     let ticket = owner.start(None);
     owner.cancel();
     runtime.block_on(run_conversation(
-        &mut proxy,
-        &SineParams::default(),
-        &AiConfig::default(),
+        ConversationContext {
+            proxy: &mut proxy,
+            params: &SineParams::default(),
+            cfg: &AiConfig::default(),
+            ticket,
+            client: &reqwest::Client::new(),
+        },
         vec![],
-        ticket,
-        &reqwest::Client::new(),
     ));
     assert!(events.0.lock().unwrap().is_empty());
 }
@@ -125,15 +127,17 @@ fn conversation(responses: Vec<(u16, String)>) -> (Vec<Value>, Vec<String>, usiz
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(run_conversation(
-            &mut proxy,
-            &params,
-            &cfg,
+            ConversationContext {
+                proxy: &mut proxy,
+                params: &params,
+                cfg: &cfg,
+                ticket,
+                client: &reqwest::Client::new(),
+            },
             vec![
                 (Role::User, "make a bass".into()),
                 (Role::Tool, "internal log".into()),
             ],
-            ticket,
-            &reqwest::Client::new(),
         ));
     let requests = worker.join().unwrap();
     let mut replies = vec![];
@@ -301,6 +305,50 @@ fn malformed_tool_arguments_are_failed_and_opaque_metadata_is_echoed() {
     assert!(result["error"].as_str().unwrap().contains("argument JSON"));
 }
 
+fn accept_with_deadline(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("accept: {error}"),
+        }
+    }
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) {
+    use std::io::Read;
+    let mut bytes = vec![];
+    let mut scratch = [0; 4096];
+    loop {
+        let count = stream.read(&mut scratch).unwrap();
+        assert!(count > 0);
+        bytes.extend_from_slice(&scratch[..count]);
+        if request_is_complete(&bytes) {
+            return;
+        }
+    }
+}
+
+fn request_is_complete(bytes: &[u8]) -> bool {
+    let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let headers = String::from_utf8_lossy(&bytes[..end]);
+    let length: usize = headers
+        .lines()
+        .find_map(|line| {
+            line.to_lowercase()
+                .strip_prefix("content-length:")
+                .map(|value| value.trim().parse().unwrap())
+        })
+        .unwrap();
+    bytes.len() >= end + 4 + length
+}
+
 fn stalled_http_response(
     body_started: bool,
 ) -> (
@@ -309,49 +357,19 @@ fn stalled_http_response(
     std::sync::mpsc::Sender<()>,
     std::thread::JoinHandle<()>,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(std::time::Instant::now() < deadline);
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Err(error) => panic!("accept: {error}"),
-            }
-        };
+        let mut stream = accept_with_deadline(&listener);
         stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let mut bytes = vec![];
-        let mut scratch = [0; 4096];
-        loop {
-            let count = stream.read(&mut scratch).unwrap();
-            assert!(count > 0);
-            bytes.extend_from_slice(&scratch[..count]);
-            if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-                let headers = String::from_utf8_lossy(&bytes[..end]);
-                let length: usize = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.to_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|value| value.trim().parse().unwrap())
-                    })
-                    .unwrap();
-                if bytes.len() >= end + 4 + length {
-                    break;
-                }
-            }
-        }
+        read_http_request(&mut stream);
         if body_started {
             stream.write_all(b"HTTP/1.1 200 Test\r\nContent-Length: 100\r\nContent-Type: application/json\r\n\r\n{").unwrap();
         }
@@ -441,6 +459,75 @@ fn incomplete_tool_calls_identify_invalid_provider_responses() {
                 .unwrap_err()
                 .contains("incomplete tool call")
         );
+    }
+}
+
+#[test]
+fn cli_providers_use_their_own_paths_models_and_readiness() {
+    let dir = TempDir::new();
+    let binary = dir.0.join("fake-claude");
+    std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut cfg = AiConfig {
+        provider: AiProvider::ClaudeCode,
+        claude_cli_path: binary.to_str().unwrap().into(),
+        claude_model: " sonnet ".into(),
+        ..AiConfig::default()
+    };
+    assert!(cfg.readiness_error().is_none());
+    assert_eq!(cfg.request_model(), "sonnet");
+    cfg.claude_cli_path = "/definitely/missing".into();
+    assert!(cfg.readiness_error().unwrap().contains("Claude Code"));
+    cfg.provider = AiProvider::Antigravity;
+    cfg.antigravity_cli_path = "/definitely/missing".into();
+    assert!(cfg.readiness_error().unwrap().contains("Antigravity"));
+    cfg.provider = AiProvider::OpenCode;
+    cfg.opencode_cli_path = "/definitely/missing".into();
+    assert!(cfg.readiness_error().unwrap().contains("OpenCode"));
+    assert_eq!(cfg.request_model(), DEFAULT_OPENCODE_MODEL);
+}
+
+#[test]
+fn cli_provider_settings_serialize_with_snake_case_and_defaults() {
+    let cfg: AiConfig = serde_json::from_str(r#"{"provider":"claude_code"}"#).unwrap();
+    assert_eq!(cfg.provider, AiProvider::ClaudeCode);
+    assert_eq!(cfg.opencode_model, DEFAULT_OPENCODE_MODEL);
+    assert!(cfg.claude_cli_path.is_empty());
+    let encoded = serde_json::to_value(AiConfig {
+        provider: AiProvider::OpenCode,
+        ..AiConfig::default()
+    })
+    .unwrap();
+    assert_eq!(encoded["provider"], "open_code");
+    let encoded = serde_json::to_value(AiConfig {
+        provider: AiProvider::Antigravity,
+        ..AiConfig::default()
+    })
+    .unwrap();
+    assert_eq!(encoded["provider"], "antigravity");
+}
+
+#[test]
+fn cli_provider_errors_name_the_cli_and_never_openrouter() {
+    for provider in [
+        AiProvider::ClaudeCode,
+        AiProvider::OpenCode,
+        AiProvider::Antigravity,
+    ] {
+        let cfg = AiConfig {
+            provider,
+            ..AiConfig::default()
+        };
+        for code in [401, 403, 404, 429] {
+            let message = cfg.api_error(code, "detail");
+            assert!(!message.contains("OpenRouter"), "{message}");
+            assert!(message.ends_with("detail"), "{message}");
+        }
+        assert!(cfg.api_error(401, "").contains("CLI"));
     }
 }
 

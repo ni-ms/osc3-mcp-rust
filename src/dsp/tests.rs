@@ -1,7 +1,7 @@
 use super::{
     envelope::Envelope,
     filter::BiquadFilter,
-    oscillator::UnisonOscillator,
+    oscillator::{OscSample, UnisonOscillator},
     voice::{FrameParams, Voice},
 };
 use crate::{FilterMode, SineParams, Waveform};
@@ -63,7 +63,15 @@ fn envelope_sample_rate_controls_attack_duration() {
     assert_eq!(env.process(0.01, 0.1, 0.5, 0.1), 1.0);
 }
 fn oscillator(wave: Waveform, phase: f32) -> f32 {
-    UnisonOscillator::new(8).process(wave, 440.0, 0.0, phase, 0.0, 44100.0)
+    let sample = OscSample {
+        waveform: wave,
+        base_freq: 440.0,
+        detune_cents: 0.0,
+        phase_offset: phase,
+        blend: 0.0,
+        sample_rate: 44100.0,
+    };
+    UnisonOscillator::new(8).process(&sample)
 }
 #[test]
 fn oscillators_match_reference_samples_at_quarter_cycles() {
@@ -83,7 +91,16 @@ fn oscillator_frequency_and_reset_are_deterministic() {
     let mut osc = UnisonOscillator::new(8);
     let mut render = || {
         (0..100)
-            .map(|_| osc.process(Waveform::Sine, 100.0, 0.0, 0.0, 0.0, 10000.0))
+            .map(|_| {
+                osc.process(&OscSample {
+                    waveform: Waveform::Sine,
+                    base_freq: 100.0,
+                    detune_cents: 0.0,
+                    phase_offset: 0.0,
+                    blend: 0.0,
+                    sample_rate: 10000.0,
+                })
+            })
             .collect::<Vec<_>>()
     };
     let first = render();
@@ -92,7 +109,16 @@ fn oscillator_frequency_and_reset_are_deterministic() {
     }
     osc.reset();
     let second: Vec<_> = (0..100)
-        .map(|_| osc.process(Waveform::Sine, 100.0, 0.0, 0.0, 0.0, 10000.0))
+        .map(|_| {
+            osc.process(&OscSample {
+                waveform: Waveform::Sine,
+                base_freq: 100.0,
+                detune_cents: 0.0,
+                phase_offset: 0.0,
+                blend: 0.0,
+                sample_rate: 10000.0,
+            })
+        })
         .collect();
     assert_eq!(first, second);
 }
@@ -102,7 +128,14 @@ fn unison_counts_clamp_and_output_stays_bounded() {
         let mut osc = UnisonOscillator::new(8);
         osc.set_num_voices(count);
         for _ in 0..10000 {
-            let x = osc.process(Waveform::Sawtooth, 880.0, 50.0, 0.25, 1.0, 44100.0) * 0.4;
+            let x = osc.process(&OscSample {
+                waveform: Waveform::Sawtooth,
+                base_freq: 880.0,
+                detune_cents: 50.0,
+                phase_offset: 0.25,
+                blend: 1.0,
+                sample_rate: 44100.0,
+            }) * 0.4;
             assert!(x.is_finite() && x.abs() <= 0.400001);
         }
     }
@@ -113,8 +146,22 @@ fn zero_detune_unison_preserves_mono_amplitude() {
     let mut unison = UnisonOscillator::new(8);
     unison.set_num_voices(8);
     for _ in 0..1000 {
-        let a = mono.process(Waveform::Sine, 440.0, 0.0, 0.0, 1.0, 44100.0);
-        let b = unison.process(Waveform::Sine, 440.0, 0.0, 0.0, 1.0, 44100.0);
+        let a = mono.process(&OscSample {
+            waveform: Waveform::Sine,
+            base_freq: 440.0,
+            detune_cents: 0.0,
+            phase_offset: 0.0,
+            blend: 1.0,
+            sample_rate: 44100.0,
+        });
+        let b = unison.process(&OscSample {
+            waveform: Waveform::Sine,
+            base_freq: 440.0,
+            detune_cents: 0.0,
+            phase_offset: 0.0,
+            blend: 1.0,
+            sample_rate: 44100.0,
+        });
         assert!((a - b).abs() < 1e-6);
     }
 }
@@ -226,8 +273,22 @@ fn reducing_unison_to_one_voice_restores_the_mono_waveform() {
     unison.set_num_voices(1);
     for _ in 0..64 {
         assert_eq!(
-            mono.process(Waveform::Sine, 440., 0., 0., 1., 48000.),
-            unison.process(Waveform::Sine, 440., 100., 0., 1., 48000.)
+            mono.process(&OscSample {
+                waveform: Waveform::Sine,
+                base_freq: 440.,
+                detune_cents: 0.,
+                phase_offset: 0.,
+                blend: 1.,
+                sample_rate: 48000.,
+            }),
+            unison.process(&OscSample {
+                waveform: Waveform::Sine,
+                base_freq: 440.,
+                detune_cents: 100.,
+                phase_offset: 0.,
+                blend: 1.,
+                sample_rate: 48000.,
+            })
         );
     }
 }

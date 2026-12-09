@@ -2,6 +2,7 @@
 
 use super::preset::PresetData;
 use crate::SineParams;
+use crate::parameter_access::CATALOG;
 use nice_plug::prelude::Params;
 use serde_json::{Value, json};
 use vizia_plug::widgets::RawParamEvent;
@@ -64,7 +65,7 @@ fn host_gestures(preset: &PresetData) -> Value {
     preset
         .apply(&params, &mut |event| events.push(event))
         .unwrap();
-    assert_eq!(events.len(), 43 * 3);
+    assert_eq!(events.len(), CATALOG.len() * 3);
     let mut values = serde_json::Map::new();
     for gesture in events.as_chunks::<3>().0 {
         let (
@@ -104,6 +105,8 @@ fn nondefault_v2_fixture_preserves_flat_names_and_host_gestures() {
         .collect();
     names.sort_unstable();
     let mut expected: Vec<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
+    // Effects were added later; historical presets gain them at their defaults.
+    expected.extend(effect_names());
     expected.extend(["name", "schema_version"]);
     expected.sort_unstable();
     assert_eq!(names, expected);
@@ -132,7 +135,11 @@ fn assert_gesture_fixture(name: &str, preset: &PresetData) {
     .unwrap();
     let actual = host_gestures(preset);
     let expected = expected[name].as_object().unwrap();
-    assert_eq!(actual.as_object().unwrap().len(), expected.len());
+    assert_eq!(
+        actual.as_object().unwrap().len(),
+        expected.len() + effect_names().count()
+    );
+    assert_effects_at_defaults(&actual);
     for (_, id) in FIELD_IDS {
         let actual = actual[id].as_f64().unwrap();
         let expected = expected[id].as_f64().unwrap();
@@ -145,3 +152,25 @@ fn assert_gesture_fixture(name: &str, preset: &PresetData) {
 
 #[path = "../tests/audio_baseline.rs"]
 mod audio_baseline;
+
+/// Catalog names of the effect parameters added after these fixtures.
+fn effect_names() -> impl Iterator<Item = &'static str> {
+    CATALOG
+        .iter()
+        .map(|descriptor| descriptor.name)
+        .filter(|name| name.starts_with("fx_"))
+}
+
+/// Historical presets must leave every effect at its (bypassed) default.
+fn assert_effects_at_defaults(actual: &Value) {
+    let params = SineParams::default();
+    for (id, pointer, _) in params.param_map() {
+        if !id.starts_with("fx_") {
+            continue;
+        }
+        // SAFETY: the pointer comes from `params`, which outlives this loop.
+        let default = unsafe { pointer.default_normalized_value() };
+        let applied = actual[id.as_str()].as_f64().unwrap();
+        assert!((applied - f64::from(default)).abs() <= 1e-6, "{id}");
+    }
+}

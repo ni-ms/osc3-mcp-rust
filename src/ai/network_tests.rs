@@ -207,18 +207,20 @@ fn cancelling_shared_client_body_wait_suppresses_late_reply_and_parameter_comman
             match target {
                 tools::CommandTarget::Chat => {
                     run_conversation(
-                        &mut proxy,
-                        &SineParams::default(),
-                        &cfg,
+                        ConversationContext {
+                            proxy: &mut proxy,
+                            params: &SineParams::default(),
+                            cfg: &cfg,
+                            ticket,
+                            client: &client,
+                        },
                         vec![],
-                        ticket,
-                        &client,
                     )
                     .await
                 }
                 tools::CommandTarget::AudioCopy => {
                     use crate::audio_copy::{
-                        cloud::match_cloud,
+                        cloud::{CloudMatch, match_cloud},
                         separate::{Stem, StemKind},
                     };
                     let stem = Stem {
@@ -229,11 +231,13 @@ fn cancelling_shared_client_body_wait_suppresses_late_reply_and_parameter_comman
                     };
                     match_cloud(
                         &mut proxy,
-                        &SineParams::default(),
-                        &cfg,
-                        &stem,
                         ticket,
-                        &client,
+                        CloudMatch {
+                            params: &SineParams::default(),
+                            cfg: &cfg,
+                            stem: &stem,
+                            client: &client,
+                        },
                     )
                     .await;
                 }
@@ -257,7 +261,7 @@ fn cancelling_shared_client_body_wait_suppresses_late_reply_and_parameter_comman
 #[test]
 fn cancelling_a_pending_tool_call_ends_chat_and_audio_match_without_a_reply() {
     use crate::audio_copy::{
-        cloud::match_cloud,
+        cloud::{CloudMatch, match_cloud},
         separate::{Stem, StemKind},
     };
     use vizia_plug::vizia::{
@@ -296,8 +300,17 @@ fn cancelling_a_pending_tool_call_ends_chat_and_audio_match_without_a_reply() {
             let params = SineParams::default();
             match target {
                 tools::CommandTarget::Chat => {
-                    run_conversation(&mut proxy, &params, &cfg, vec![], ticket, &services.client)
-                        .await
+                    run_conversation(
+                        ConversationContext {
+                            proxy: &mut proxy,
+                            params: &params,
+                            cfg: &cfg,
+                            ticket,
+                            client: &services.client,
+                        },
+                        vec![],
+                    )
+                    .await
                 }
                 tools::CommandTarget::AudioCopy => {
                     let stem = Stem {
@@ -306,7 +319,17 @@ fn cancelling_a_pending_tool_call_ends_chat_and_audio_match_without_a_reply() {
                         sample_rate: 16000,
                         kind: StemKind::Full,
                     };
-                    match_cloud(&mut proxy, &params, &cfg, &stem, ticket, &services.client).await;
+                    match_cloud(
+                        &mut proxy,
+                        ticket,
+                        CloudMatch {
+                            params: &params,
+                            cfg: &cfg,
+                            stem: &stem,
+                            client: &services.client,
+                        },
+                    )
+                    .await;
                 }
             }
         });

@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use symphonia::core::audio::GenericAudioBufferRef;
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
@@ -27,18 +27,15 @@ pub struct Clip {
     pub duration_secs: f32,
 }
 
-/// Decode `path` to a mono clip. Returns a human-readable error on any failure.
-#[cfg(test)]
-pub fn load_clip(path: &Path) -> Result<Clip, String> {
-    load_clip_cancellable(path, &|| false)
+/// Open `path`, probe its container and build a decoder for its first audio track.
+struct DecoderSource {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    sample_rate: u32,
 }
 
-/// Cancellation is checked between codec packets; local filesystem/codec calls
-/// themselves are synchronous. The absolute frame/rate bounds cap memory.
-pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Clip, String> {
-    if stopped() {
-        return Err("Loading stopped.".into());
-    }
+fn open_decoder(path: &Path) -> Result<DecoderSource, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("open file: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
@@ -47,7 +44,7 @@ pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<
         hint.with_extension(ext);
     }
 
-    let mut format = symphonia::default::get_probe()
+    let format = symphonia::default::get_probe()
         .probe(
             &hint,
             mss,
@@ -66,11 +63,24 @@ pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<
         .as_ref()
         .and_then(|params| params.audio())
         .ok_or_else(|| "no audio codec parameters for track".to_string())?;
-    let mut decoder = symphonia::default::get_codecs()
+    let sample_rate = params.sample_rate.unwrap_or(44_100).max(1);
+    let decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| format!("no decoder for this format: {e}"))?;
 
-    let mut sample_rate = params.sample_rate.unwrap_or(44_100).max(1);
+    Ok(DecoderSource {
+        format,
+        decoder,
+        track_id,
+        sample_rate,
+    })
+}
+
+/// Decode every audio packet, downmixing to mono and truncating at `MAX_SECONDS`.
+fn decode_samples(
+    source: &mut DecoderSource,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
     let mut samples: Vec<f32> = Vec::new();
     let mut sample_buf = Vec::new();
 
@@ -78,38 +88,22 @@ pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<
         if stopped() {
             return Err("Loading stopped or exceeded its time budget.".into());
         }
-        let packet = match format.next_packet() {
-            Ok(Some(packet)) => packet,
-            Ok(None) | Err(SymphoniaError::ResetRequired) => break,
-            Err(e) => return Err(format!("read error: {e}")),
+        let Some(packet) = next_packet(&mut *source.format)? else {
+            break;
         };
 
-        if packet.track_id != track_id {
+        if packet.track_id != source.track_id {
             continue;
         }
 
-        match decoder.decode(&packet) {
+        match source.decoder.decode(&packet) {
             Ok(decoded) => {
-                let spec = decoded.spec();
-                sample_rate = spec.rate().max(1);
-                if sample_rate > 384_000 || decoded.capacity() > 384_000 {
-                    return Err("Audio rate or packet exceeds the processing budget.".into());
-                }
-                let channels = spec.channels().count();
-
-                // Codecs can change packet capacity/channel layout after the
-                // first packet. Grow scratch before copying interleaved data.
-                for frame in interleaved_packet(&mut sample_buf, decoded)?.chunks(channels) {
-                    let sum: f32 = frame.iter().sum();
-                    let mono = sum / channels as f32;
-                    if !mono.is_finite() {
-                        return Err("Audio contains nonfinite samples.".into());
-                    }
-                    samples.push(mono);
-                }
-
-                if samples.len() as f32 / sample_rate as f32 >= MAX_SECONDS {
-                    samples.truncate((MAX_SECONDS * sample_rate as f32) as usize);
+                if append_decoded(
+                    &mut source.sample_rate,
+                    &mut samples,
+                    &mut sample_buf,
+                    decoded,
+                )? {
                     break;
                 }
             }
@@ -119,21 +113,91 @@ pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<
         }
     }
 
+    Ok(samples)
+}
+
+/// Read the next packet, treating end-of-stream and a required reset as EOF.
+fn next_packet(
+    format: &mut dyn FormatReader,
+) -> Result<Option<symphonia::core::packet::Packet>, String> {
+    match format.next_packet() {
+        Ok(packet) => Ok(packet),
+        Err(SymphoniaError::ResetRequired) => Ok(None),
+        Err(e) => Err(format!("read error: {e}")),
+    }
+}
+
+/// Downmix one decoded packet and report whether the length cap was reached.
+fn append_decoded(
+    sample_rate: &mut u32,
+    samples: &mut Vec<f32>,
+    scratch: &mut Vec<f32>,
+    decoded: GenericAudioBufferRef<'_>,
+) -> Result<bool, String> {
+    let spec = decoded.spec();
+    let rate = spec.rate().max(1);
+    let channels = spec.channels().count();
+    *sample_rate = rate;
+    if rate > 384_000 || decoded.capacity() > 384_000 {
+        return Err("Audio rate or packet exceeds the processing budget.".into());
+    }
+    append_mono(samples, scratch, decoded, channels)?;
+
+    let full = samples.len() as f32 / rate as f32 >= MAX_SECONDS;
+    if full {
+        samples.truncate((MAX_SECONDS * rate as f32) as usize);
+    }
+    Ok(full)
+}
+
+/// Downmix one decoded packet to mono and append it to `samples`.
+fn append_mono(
+    samples: &mut Vec<f32>,
+    scratch: &mut Vec<f32>,
+    decoded: GenericAudioBufferRef<'_>,
+    channels: usize,
+) -> Result<(), String> {
+    // Codecs can change packet capacity/channel layout after the first packet.
+    // Grow scratch before copying interleaved data.
+    for frame in interleaved_packet(scratch, decoded)?.chunks(channels) {
+        let mono = frame.iter().sum::<f32>() / channels as f32;
+        if !mono.is_finite() {
+            return Err("Audio contains nonfinite samples.".into());
+        }
+        samples.push(mono);
+    }
+    Ok(())
+}
+
+fn clip_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("clip")
+        .to_string()
+}
+
+/// Decode `path` to a mono clip. Returns a human-readable error on any failure.
+#[cfg(test)]
+pub fn load_clip(path: &Path) -> Result<Clip, String> {
+    load_clip_cancellable(path, &|| false)
+}
+
+/// Cancellation is checked between codec packets; local filesystem/codec calls
+/// themselves are synchronous. The absolute frame/rate bounds cap memory.
+pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Clip, String> {
+    if stopped() {
+        return Err("Loading stopped.".into());
+    }
+    let mut source = open_decoder(path)?;
+    let samples = decode_samples(&mut source, stopped)?;
     if samples.is_empty() {
         return Err("decoded zero samples (empty or silent file)".to_string());
     }
-
-    let duration_secs = samples.len() as f32 / sample_rate as f32;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("clip")
-        .to_string();
-
+    let duration_secs = samples.len() as f32 / source.sample_rate as f32;
     Ok(Clip {
         samples: Arc::new(samples),
-        sample_rate,
-        name,
+        sample_rate: source.sample_rate,
+        name: clip_name(path),
         duration_secs,
     })
 }

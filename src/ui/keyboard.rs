@@ -37,7 +37,9 @@ const BLACK: [(usize, u8); 10] = [
 ];
 
 fn hit_note(x: f32, y: f32, width: f32, height: f32) -> u8 {
-    if width <= 0.0 || height <= 0.0 || x < 0.0 || x >= width || y < 0.0 || y >= height {
+    let outside_x = x < 0.0 || x >= width;
+    let outside_y = y < 0.0 || y >= height;
+    if width <= 0.0 || height <= 0.0 || outside_x || outside_y {
         return NOTE_OFF;
     }
     let key_width = width / WHITE.len() as f32;

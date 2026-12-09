@@ -13,6 +13,18 @@ pub(crate) struct UnisonOscillator {
     num_voices: usize,
 }
 
+/// One sample's oscillator input, grouped to keep the hot path's argument list
+/// small.
+#[derive(Clone, Copy)]
+pub(crate) struct OscSample {
+    pub waveform: Waveform,
+    pub base_freq: f32,
+    pub detune_cents: f32,
+    pub phase_offset: f32,
+    pub blend: f32,
+    pub sample_rate: f32,
+}
+
 impl UnisonOscillator {
     pub(crate) fn new(max_voices: usize) -> Self {
         let mut voices = Vec::with_capacity(max_voices);
@@ -51,15 +63,15 @@ impl UnisonOscillator {
         }
     }
 
-    pub(crate) fn process(
-        &mut self,
-        waveform: Waveform,
-        base_freq: f32,
-        detune_cents: f32,
-        phase_offset: f32,
-        blend: f32,
-        sample_rate: f32,
-    ) -> f32 {
+    pub(crate) fn process(&mut self, input: &OscSample) -> f32 {
+        let OscSample {
+            waveform,
+            base_freq,
+            detune_cents,
+            phase_offset,
+            blend,
+            sample_rate,
+        } = *input;
         if self.num_voices == 1 {
             let phase_incr = base_freq / sample_rate * TAU;
             let current_phase = self.voices[0].phase + phase_offset * TAU;

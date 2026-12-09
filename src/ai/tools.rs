@@ -4,261 +4,24 @@
 use crate::SineParams;
 use crate::ai::{bridge, preset};
 use crate::jobs::JobTicket;
-use crate::parameter_access::{CATALOG, ParameterKind, ParameterWrite};
+use crate::parameter_access::ParameterWrite;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
 use vizia_plug::vizia::prelude::*;
-use vizia_plug::widgets::RawParamEvent;
 
-use super::chat_ui::ChatEvent;
-use crate::audio_copy::ui::AudioCopyEvent;
-
-/// The tool schema sent to OpenRouter under `tools: [{ type: "function", ... }]`
-/// (the OpenAI function-calling format).
-pub fn tool_schema() -> Value {
-    let params = SineParams::default();
-    let parameter_names: Vec<_> = CATALOG.iter().map(|entry| entry.name).collect();
-    let set_description = parameter_description(&params);
-    json!([
-        {
-            "type": "function",
-            "function": {
-                "name": "get_state",
-                "description": "Return the current value of every synth parameter as JSON. Call this first when asked to tweak or describe the current sound.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "set_parameter",
-                "description": set_description,
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "parameter": { "type": "string", "enum": parameter_names, "description": "Exact parameter name, e.g. 'filter_cutoff'." },
-                        "value": { "type": "string", "description": "Value: a waveform/mode name for those params, otherwise a number." }
-                    },
-                    "required": ["parameter", "value"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "save_preset",
-                "description": "Save the current sound as a named preset file on disk.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "name": { "type": "string", "description": "Preset name." } },
-                    "required": ["name"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "load_preset",
-                "description": "Load a saved preset by name, applying all of its parameters.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "name": { "type": "string", "description": "Preset name (see list_presets)." } },
-                    "required": ["name"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "list_presets",
-                "description": "List the names of all saved presets.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        }
-    ])
-}
-
-/// Tool units describe plain synth values, rather than UI display conversions.
-/// Numeric bounds come from the same host parameters that clamp and normalize
-/// writes; the catalog supplies names, enum vocabulary and musical meaning.
-fn parameter_description(params: &SineParams) -> String {
-    let mut description = String::from(
-        "Set one synth parameter. Call repeatedly to design a sound. Valid names and plain-value ranges:\n",
-    );
-    for entry in &CATALOG {
-        let metadata = entry.metadata(params);
-        let range = match metadata.kind {
-            ParameterKind::Float => format!(
-                "{}..{} {}",
-                metadata.min.expect("float minimum") as f32,
-                metadata.max.expect("float maximum") as f32,
-                entry.unit,
-            ),
-            ParameterKind::Integer => format!(
-                "{:.0}..{:.0} {}",
-                metadata.min.expect("integer minimum"),
-                metadata.max.expect("integer maximum"),
-                entry.unit,
-            ),
-            ParameterKind::Waveform | ParameterKind::FilterMode => metadata.choices.join("|"),
-        };
-        description.push_str(&format!(
-            "  {} ({}): {}; default {}",
-            entry.name,
-            range.trim(),
-            entry.description,
-            metadata.default,
-        ));
-        if !metadata.aliases.is_empty() {
-            let aliases: Vec<_> = metadata
-                .aliases
-                .iter()
-                .map(|(alias, canonical)| format!("{alias}={canonical}"))
-                .collect();
-            description.push_str(&format!("; aliases: {}", aliases.join(", ")));
-        }
-        description.push('\n');
-    }
-    description.push_str(
-        "For a classic filter sweep set a positive filter_env_amount and a slow filter_attack.",
-    );
-    description
-}
+#[path = "tools_schema.rs"]
+mod schema;
+pub use schema::tool_schema;
 
 /// This is a control-side observation deadline, not a host scheduling promise.
 const APPLICATION_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Copy)]
-pub enum CommandTarget {
-    Chat,
-    AudioCopy,
-}
-
-impl CommandTarget {
-    fn emit_command(
-        self,
-        proxy: &mut ContextProxy,
-        request: Arc<CommandRequest>,
-    ) -> Result<(), String> {
-        let result = match self {
-            Self::Chat => proxy.emit(ChatEvent::Command(request)),
-            Self::AudioCopy => proxy.emit(AudioCopyEvent::Command(request)),
-        };
-        result.map_err(|_| "editor command delivery failed".to_string())
-    }
-
-    fn log(self, proxy: &mut ContextProxy, ticket: &JobTicket, text: String) {
-        if !ticket.is_current() {
-            return;
-        }
-        let _ = match self {
-            Self::Chat => proxy.emit(ChatEvent::ToolLog(ticket.clone(), text)),
-            Self::AudioCopy => proxy.emit(AudioCopyEvent::Status(ticket.clone(), text)),
-        };
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum CommandOutcome {
-    Queued,
-    Applied,
-    Failed(String),
-    TimedOut(String),
-    Cancelled,
-}
-
-impl CommandOutcome {
-    pub fn value(&self) -> Value {
-        match self {
-            Self::Queued => json!({"status":"queued"}),
-            Self::Applied => {
-                json!({"status":"applied", "confirmation":"observed_parameter_values"})
-            }
-            Self::Failed(error) => json!({"status":"failed", "error":error}),
-            Self::TimedOut(error) => json!({"status":"timed_out", "error":error}),
-            Self::Cancelled => {
-                json!({"status":"cancelled", "error":"operation is no longer current"})
-            }
-        }
-    }
-}
-
-/// A bounded, identified batch. UI handling acknowledges *queueing* only;
-/// the worker separately observes live parameter values before reporting apply.
-pub struct CommandRequest {
-    pub ticket: JobTicket,
-    writes: Vec<ParameterWrite>,
-    deadline: Instant,
-    reply: Mutex<Option<oneshot::Sender<CommandOutcome>>>,
-}
-
-impl CommandRequest {
-    pub(crate) fn new(
-        ticket: &JobTicket,
-        writes: Vec<ParameterWrite>,
-    ) -> (Arc<Self>, oneshot::Receiver<CommandOutcome>) {
-        let (reply, receiver) = oneshot::channel();
-        (
-            Arc::new(Self {
-                ticket: ticket.clone(),
-                writes,
-                deadline: Instant::now() + APPLICATION_TIMEOUT,
-                reply: Mutex::new(Some(reply)),
-            }),
-            receiver,
-        )
-    }
-
-    pub fn handle_ui(&self, cx: &mut EventContext, params: &SineParams) {
-        self.execute(params, |event| cx.emit(event));
-    }
-
-    /// The callback is the existing GUI/host gesture route. It is invoked only
-    /// after identity, deadline and every member of the batch are validated.
-    pub fn execute(&self, params: &SineParams, mut emit: impl FnMut(RawParamEvent)) {
-        let Some(reply) = self.reply.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-            return;
-        };
-        // If dispatch timed out before UI delivery, do not apply it later.
-        if reply.is_closed() {
-            return;
-        }
-        let outcome = self
-            .ticket
-            .with_current(|| {
-                if Instant::now() >= self.deadline {
-                    return CommandOutcome::TimedOut("editor command deadline expired".into());
-                }
-                let writes: Result<Vec<_>, _> = self
-                    .writes
-                    .iter()
-                    .map(|write| ParameterWrite::new(params, write.name(), write.value()))
-                    .collect();
-                let writes = match writes {
-                    Ok(writes) => writes,
-                    Err(error) => return CommandOutcome::Failed(error),
-                };
-                for write in writes {
-                    // Every write was just validated against this parameter owner.
-                    if let Err(error) = write.emit(params, &mut emit) {
-                        return CommandOutcome::Failed(error);
-                    }
-                }
-                CommandOutcome::Queued
-            })
-            .unwrap_or(CommandOutcome::Cancelled);
-        let _ = reply.send(outcome);
-    }
-
-    pub fn reject(&self) {
-        if let Some(reply) = self.reply.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = reply.send(CommandOutcome::Cancelled);
-        }
-    }
-}
+#[path = "tools_command.rs"]
+mod command;
+pub use command::{CommandOutcome, CommandRequest, CommandTarget};
 
 /// Parse the tool-call payload without replacing malformed data with defaults.
 pub fn parse_arguments(raw: &Value) -> Result<Value, String> {
@@ -361,7 +124,7 @@ async fn apply_writes(
     target: CommandTarget,
 ) -> CommandOutcome {
     let observed_writes = writes.clone();
-    apply_writes_observed(proxy, params, writes, ticket, target, || {
+    apply_writes_observed(proxy, writes, ticket, target, || {
         observed_writes.iter().all(|write| write.is_applied(params))
     })
     .await
@@ -369,7 +132,6 @@ async fn apply_writes(
 
 async fn apply_writes_observed(
     proxy: &mut ContextProxy,
-    _params: &SineParams,
     writes: Vec<ParameterWrite>,
     ticket: &JobTicket,
     target: CommandTarget,
@@ -390,14 +152,19 @@ async fn apply_writes_observed(
         }
         Err(outcome) => return outcome,
     }
-    match bounded(ticket, APPLICATION_TIMEOUT, async {
+    wait_until_observed(ticket, observed).await
+}
+
+async fn wait_until_observed(ticket: &JobTicket, observed: impl Fn() -> bool) -> CommandOutcome {
+    let wait = async {
         loop {
             if observed() {
                 return;
             }
             tokio::time::sleep(POLL_INTERVAL).await;
         }
-    }).await {
+    };
+    match bounded(ticket, APPLICATION_TIMEOUT, wait).await {
         Ok(()) => CommandOutcome::Applied,
         Err(CommandOutcome::TimedOut(_)) => CommandOutcome::TimedOut(
             "host parameter application was queued but not observed; dependent reads/saves were blocked".into()
@@ -474,19 +241,12 @@ impl<'a> ToolExecutor<'a> {
         #[cfg(test)]
         if let Some(observe) = &self.observe {
             let expected = writes.clone();
-            return apply_writes_observed(
-                proxy,
-                self.params,
-                writes,
-                self.ticket,
-                self.target,
-                || {
-                    let state = serde_json::to_value(observe()).unwrap();
-                    expected
-                        .iter()
-                        .all(|write| write.matches_value(self.params, &state[write.name()]))
-                },
-            )
+            return apply_writes_observed(proxy, writes, self.ticket, self.target, || {
+                let state = serde_json::to_value(observe()).unwrap();
+                expected
+                    .iter()
+                    .all(|write| write.matches_value(self.params, &state[write.name()]))
+            })
             .await;
         }
         apply_writes(proxy, self.params, writes, self.ticket, self.target).await
@@ -507,68 +267,86 @@ impl<'a> ToolExecutor<'a> {
             .value();
         }
         match command {
-            ToolCommand::GetState => self
-                .ticket
-                .with_current(|| self.read_state())
-                .unwrap_or_else(|| CommandOutcome::Cancelled.value()),
-            ToolCommand::ListPresets => self
-                .ticket
-                .with_current(|| {
-                    json!({"presets":match &self.presets_dir {
-                        Some(dir) => preset::list_in(dir), None => preset::list(),
-                    }})
-                })
-                .unwrap_or_else(|| CommandOutcome::Cancelled.value()),
-            ToolCommand::SavePreset(name) => {
-                let result = self.ticket.with_current(|| self.save_state(&name));
-                match result {
-                    Some(Ok(_)) => {
-                        self.target
-                            .log(proxy, self.ticket, format!("💾 saved preset '{name}'"));
-                        json!({"status":"saved", "name":name})
-                    }
-                    Some(Err(error)) => CommandOutcome::Failed(error).value(),
-                    None => CommandOutcome::Cancelled.value(),
-                }
-            }
+            ToolCommand::GetState => self.dispatch_get_state(),
+            ToolCommand::ListPresets => self.dispatch_list_presets(),
+            ToolCommand::SavePreset(name) => self.dispatch_save_preset(proxy, &name),
             ToolCommand::SetParameter { parameter, value } => {
-                let write = match ParameterWrite::new(self.params, &parameter, &value) {
-                    Ok(write) => write,
-                    Err(error) => return CommandOutcome::Failed(error).value(),
-                };
-                let outcome = self.apply(proxy, vec![write]).await;
-                self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
-                if outcome == CommandOutcome::Applied {
-                    self.target
-                        .log(proxy, self.ticket, format!("🎛 {parameter} → {value}"));
-                }
-                let mut result = outcome.value();
-                result["parameter"] = Value::String(parameter);
-                result
+                self.dispatch_set_parameter(proxy, &parameter, &value).await
             }
-            ToolCommand::LoadPreset(name) => {
-                let data = match match &self.presets_dir {
-                    Some(dir) => preset::load_in(dir, &name),
-                    None => preset::load(&name),
-                } {
-                    Ok(data) => data,
-                    Err(error) => return CommandOutcome::Failed(error).value(),
-                };
-                let writes = match data.writes(self.params) {
-                    Ok(writes) => writes,
-                    Err(error) => return CommandOutcome::Failed(error).value(),
-                };
-                let outcome = self.apply(proxy, writes).await;
-                self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
-                if outcome == CommandOutcome::Applied {
-                    self.target
-                        .log(proxy, self.ticket, format!("📂 loaded preset '{name}'"));
-                }
-                let mut result = outcome.value();
-                result["name"] = Value::String(name);
-                result
-            }
+            ToolCommand::LoadPreset(name) => self.dispatch_load_preset(proxy, &name).await,
         }
+    }
+
+    fn dispatch_get_state(&self) -> Value {
+        self.ticket
+            .with_current(|| self.read_state())
+            .unwrap_or_else(|| CommandOutcome::Cancelled.value())
+    }
+
+    fn dispatch_list_presets(&self) -> Value {
+        self.ticket
+            .with_current(|| {
+                json!({"presets":match &self.presets_dir {
+                    Some(dir) => preset::list_in(dir), None => preset::list(),
+                }})
+            })
+            .unwrap_or_else(|| CommandOutcome::Cancelled.value())
+    }
+
+    fn dispatch_save_preset(&mut self, proxy: &mut ContextProxy, name: &str) -> Value {
+        match self.ticket.with_current(|| self.save_state(name)) {
+            Some(Ok(_)) => {
+                self.target
+                    .log(proxy, self.ticket, format!("💾 saved preset '{name}'"));
+                json!({"status":"saved", "name":name})
+            }
+            Some(Err(error)) => CommandOutcome::Failed(error).value(),
+            None => CommandOutcome::Cancelled.value(),
+        }
+    }
+
+    async fn dispatch_set_parameter(
+        &mut self,
+        proxy: &mut ContextProxy,
+        parameter: &str,
+        value: &Value,
+    ) -> Value {
+        let write = match ParameterWrite::new(self.params, parameter, value) {
+            Ok(write) => write,
+            Err(error) => return CommandOutcome::Failed(error).value(),
+        };
+        let outcome = self.apply(proxy, vec![write]).await;
+        self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
+        if outcome == CommandOutcome::Applied {
+            self.target
+                .log(proxy, self.ticket, format!("🎛 {parameter} → {value}"));
+        }
+        let mut result = outcome.value();
+        result["parameter"] = Value::String(parameter.to_string());
+        result
+    }
+
+    async fn dispatch_load_preset(&mut self, proxy: &mut ContextProxy, name: &str) -> Value {
+        let data = match match &self.presets_dir {
+            Some(dir) => preset::load_in(dir, name),
+            None => preset::load(name),
+        } {
+            Ok(data) => data,
+            Err(error) => return CommandOutcome::Failed(error).value(),
+        };
+        let writes = match data.writes(self.params) {
+            Ok(writes) => writes,
+            Err(error) => return CommandOutcome::Failed(error).value(),
+        };
+        let outcome = self.apply(proxy, writes).await;
+        self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
+        if outcome == CommandOutcome::Applied {
+            self.target
+                .log(proxy, self.ticket, format!("📂 loaded preset '{name}'"));
+        }
+        let mut result = outcome.value();
+        result["name"] = Value::String(name.to_string());
+        result
     }
 }
 

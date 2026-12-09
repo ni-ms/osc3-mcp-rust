@@ -2,8 +2,9 @@
 //! authoritative; neither the catalogue nor JSON lookup is used by the DSP.
 //! Saved-format and AI adapters use the same typed values and host gestures.
 
+use crate::params::EffectsParams;
 use crate::{AdsrParams, FilterMode, OscillatorParams, SineParams, Waveform};
-use nice_plug::prelude::{Enum, EnumParam, FloatParam, IntParam, Param, ParamPtr};
+use nice_plug::prelude::{BoolParam, Enum, EnumParam, FloatParam, IntParam, Param, ParamPtr};
 use serde_json::{Value, json};
 use vizia_plug::widgets::RawParamEvent;
 
@@ -47,10 +48,34 @@ enum EnvelopeField {
     Release,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EffectsField {
+    DistortionOn,
+    DistortionDrive,
+    DistortionMix,
+    FlangerOn,
+    FlangerRate,
+    FlangerDepth,
+    FlangerFeedback,
+    FlangerMix,
+    ChorusOn,
+    ChorusRate,
+    ChorusDepth,
+    ChorusMix,
+    DelayOn,
+    DelayTime,
+    DelayFeedback,
+    DelayMix,
+    ReverbOn,
+    ReverbSize,
+    ReverbDamp,
+    ReverbMix,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
     Oscillator(OscillatorId, OscillatorField),
     Filter(FilterField),
     Envelope(EnvelopeId, EnvelopeField),
+    Effects(EffectsField),
 }
 
 /// One definition owns control names, semantic units and host routing. The
@@ -73,13 +98,13 @@ macro_rules! catalogue {
         #[repr(usize)]
         pub enum ParameterId { $($id,)* }
         impl ParameterId {
-            pub const ALL: [Self; 43] = [$(Self::$id,)*];
+            pub const ALL: [Self; 63] = [$(Self::$id,)*];
             pub fn descriptor(self) -> &'static ParameterDescriptor { &CATALOG[self as usize] }
             pub fn read_effective(self, params: &SineParams) -> ParameterValue {
                 self.descriptor().host_parameter(params).read_effective()
             }
         }
-        pub const CATALOG: [ParameterDescriptor; 43] = [$(ParameterDescriptor {
+        pub const CATALOG: [ParameterDescriptor; 63] = [$(ParameterDescriptor {
             id: ParameterId::$id, name: $name, host_id: $host, unit: $unit,
             description: $description, target: $target,
         },)*];
@@ -130,12 +155,33 @@ catalogue! {
     FilterDecay, "filter_decay", "fenv_decay", "seconds", "Filter envelope decay", Target::Envelope(EnvelopeId::Filter, EnvelopeField::Decay);
     FilterSustain, "filter_sustain", "fenv_sustain", "ratio", "Filter envelope sustain", Target::Envelope(EnvelopeId::Filter, EnvelopeField::Sustain);
     FilterRelease, "filter_release", "fenv_release", "seconds", "Filter envelope release", Target::Envelope(EnvelopeId::Filter, EnvelopeField::Release);
+    FxDistOn, "fx_dist_on", "fx_dist_on", "switch", "Distortion: enable the drive stage", Target::Effects(EffectsField::DistortionOn);
+    FxDistDrive, "fx_dist_drive", "fx_dist_drive", "ratio", "Distortion: drive amount", Target::Effects(EffectsField::DistortionDrive);
+    FxDistMix, "fx_dist_mix", "fx_dist_mix", "ratio", "Distortion: dry/wet mix", Target::Effects(EffectsField::DistortionMix);
+    FxFlOn, "fx_fl_on", "fx_fl_on", "switch", "Flanger: enable", Target::Effects(EffectsField::FlangerOn);
+    FxFlRate, "fx_fl_rate", "fx_fl_rate", "Hz", "Flanger: LFO rate", Target::Effects(EffectsField::FlangerRate);
+    FxFlDepth, "fx_fl_depth", "fx_fl_depth", "ratio", "Flanger: modulation depth", Target::Effects(EffectsField::FlangerDepth);
+    FxFlFb, "fx_fl_fb", "fx_fl_fb", "ratio", "Flanger: feedback", Target::Effects(EffectsField::FlangerFeedback);
+    FxFlMix, "fx_fl_mix", "fx_fl_mix", "ratio", "Flanger: dry/wet mix", Target::Effects(EffectsField::FlangerMix);
+    FxChOn, "fx_ch_on", "fx_ch_on", "switch", "Chorus: enable", Target::Effects(EffectsField::ChorusOn);
+    FxChRate, "fx_ch_rate", "fx_ch_rate", "Hz", "Chorus: LFO rate", Target::Effects(EffectsField::ChorusRate);
+    FxChDepth, "fx_ch_depth", "fx_ch_depth", "ratio", "Chorus: modulation depth", Target::Effects(EffectsField::ChorusDepth);
+    FxChMix, "fx_ch_mix", "fx_ch_mix", "ratio", "Chorus: dry/wet mix", Target::Effects(EffectsField::ChorusMix);
+    FxDlyOn, "fx_dly_on", "fx_dly_on", "switch", "Delay: enable", Target::Effects(EffectsField::DelayOn);
+    FxDlyTime, "fx_dly_time", "fx_dly_time", "ms", "Delay: delay time in milliseconds", Target::Effects(EffectsField::DelayTime);
+    FxDlyFb, "fx_dly_fb", "fx_dly_fb", "ratio", "Delay: feedback", Target::Effects(EffectsField::DelayFeedback);
+    FxDlyMix, "fx_dly_mix", "fx_dly_mix", "ratio", "Delay: dry/wet mix", Target::Effects(EffectsField::DelayMix);
+    FxRevOn, "fx_rev_on", "fx_rev_on", "switch", "Reverb: enable", Target::Effects(EffectsField::ReverbOn);
+    FxRevSize, "fx_rev_size", "fx_rev_size", "ratio", "Reverb: room size", Target::Effects(EffectsField::ReverbSize);
+    FxRevDamp, "fx_rev_damp", "fx_rev_damp", "ratio", "Reverb: high-frequency damping", Target::Effects(EffectsField::ReverbDamp);
+    FxRevMix, "fx_rev_mix", "fx_rev_mix", "ratio", "Reverb: dry/wet mix", Target::Effects(EffectsField::ReverbMix);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParameterValue {
     Float(f32),
     Int(i32),
+    Bool(bool),
     Waveform(Waveform),
     FilterMode(FilterMode),
 }
@@ -144,6 +190,7 @@ impl ParameterValue {
         match self {
             Self::Float(value) => json!(value),
             Self::Int(value) => json!(value),
+            Self::Bool(value) => json!(value),
             Self::Waveform(value) => json!(wave_to_id(value)),
             Self::FilterMode(value) => json!(mode_to_id(value)),
         }
@@ -154,6 +201,7 @@ impl ParameterValue {
 pub enum ParameterKind {
     Float,
     Integer,
+    Bool,
     Waveform,
     FilterMode,
 }
@@ -173,6 +221,7 @@ pub struct ParameterMetadata {
 pub enum HostParameter<'a> {
     Float(&'a FloatParam),
     Int(&'a IntParam),
+    Bool(&'a BoolParam),
     Waveform(&'a EnumParam<Waveform>),
     FilterMode(&'a EnumParam<FilterMode>),
 }
@@ -202,6 +251,7 @@ impl ParameterDescriptor {
                 FilterField::Drive => HostParameter::Float(&params.filter.drive),
                 FilterField::EnvAmount => HostParameter::Float(&params.filter.env_amount),
             },
+            Target::Effects(field) => effects_parameter(&params.effects, field),
         }
     }
     pub fn metadata(&self, params: &SineParams) -> ParameterMetadata {
@@ -231,12 +281,37 @@ fn envelope_parameter(group: &AdsrParams, field: EnvelopeField) -> HostParameter
         EnvelopeField::Release => HostParameter::Float(&group.release),
     }
 }
+fn effects_parameter(group: &EffectsParams, field: EffectsField) -> HostParameter<'_> {
+    match field {
+        EffectsField::DistortionOn => HostParameter::Bool(&group.dist_on),
+        EffectsField::DistortionDrive => HostParameter::Float(&group.dist_drive),
+        EffectsField::DistortionMix => HostParameter::Float(&group.dist_mix),
+        EffectsField::FlangerOn => HostParameter::Bool(&group.flanger_on),
+        EffectsField::FlangerRate => HostParameter::Float(&group.flanger_rate),
+        EffectsField::FlangerDepth => HostParameter::Float(&group.flanger_depth),
+        EffectsField::FlangerFeedback => HostParameter::Float(&group.flanger_feedback),
+        EffectsField::FlangerMix => HostParameter::Float(&group.flanger_mix),
+        EffectsField::ChorusOn => HostParameter::Bool(&group.chorus_on),
+        EffectsField::ChorusRate => HostParameter::Float(&group.chorus_rate),
+        EffectsField::ChorusDepth => HostParameter::Float(&group.chorus_depth),
+        EffectsField::ChorusMix => HostParameter::Float(&group.chorus_mix),
+        EffectsField::DelayOn => HostParameter::Bool(&group.delay_on),
+        EffectsField::DelayTime => HostParameter::Float(&group.delay_time),
+        EffectsField::DelayFeedback => HostParameter::Float(&group.delay_feedback),
+        EffectsField::DelayMix => HostParameter::Float(&group.delay_mix),
+        EffectsField::ReverbOn => HostParameter::Bool(&group.reverb_on),
+        EffectsField::ReverbSize => HostParameter::Float(&group.reverb_size),
+        EffectsField::ReverbDamp => HostParameter::Float(&group.reverb_damp),
+        EffectsField::ReverbMix => HostParameter::Float(&group.reverb_mix),
+    }
+}
 
 impl HostParameter<'_> {
     pub fn as_ptr(self) -> ParamPtr {
         match self {
             Self::Float(p) => p.as_ptr(),
             Self::Int(p) => p.as_ptr(),
+            Self::Bool(p) => p.as_ptr(),
             Self::Waveform(p) => p.as_ptr(),
             Self::FilterMode(p) => p.as_ptr(),
         }
@@ -245,6 +320,7 @@ impl HostParameter<'_> {
         match self {
             Self::Float(p) => ParameterValue::Float(p.value()),
             Self::Int(p) => ParameterValue::Int(p.value()),
+            Self::Bool(p) => ParameterValue::Bool(p.value()),
             Self::Waveform(p) => ParameterValue::Waveform(p.value()),
             Self::FilterMode(p) => ParameterValue::FilterMode(p.value()),
         }
@@ -253,6 +329,7 @@ impl HostParameter<'_> {
         match self {
             Self::Float(_) => as_f32(value).map(ParameterValue::Float),
             Self::Int(_) => as_i32(value).map(ParameterValue::Int),
+            Self::Bool(_) => as_bool(value).map(ParameterValue::Bool),
             Self::Waveform(_) => parse_wave(value.as_str().ok_or("expected a waveform name")?)
                 .map(ParameterValue::Waveform),
             Self::FilterMode(_) => parse_mode(value.as_str().ok_or("expected a filter mode")?)
@@ -264,6 +341,7 @@ impl HostParameter<'_> {
             (Self::Float(p), ParameterValue::Float(value)) if value.is_finite() => {
                 Ok(p.preview_normalized(value))
             }
+            (Self::Bool(p), ParameterValue::Bool(value)) => Ok(p.preview_normalized(value)),
             (Self::Int(p), ParameterValue::Int(value)) => {
                 // Nice-plug's integer normalization subtracts the minimum in
                 // i32 before clamping. Clamp first to avoid overflow for valid
@@ -296,6 +374,14 @@ impl HostParameter<'_> {
                 &[][..],
                 &[][..],
             ),
+            Self::Bool(p) => (
+                ParameterKind::Bool,
+                None,
+                None,
+                json!(p.default_plain_value()),
+                BOOL_CHOICES,
+                &[][..],
+            ),
             Self::Waveform(p) => (
                 ParameterKind::Waveform,
                 None,
@@ -324,6 +410,7 @@ impl HostParameter<'_> {
     }
 }
 
+const BOOL_CHOICES: &[&str] = &["off", "on"];
 const WAVE_ALIASES: &[(&str, &str)] = &[
     ("sin", "sine"),
     ("sqr", "square"),
@@ -481,6 +568,19 @@ fn as_f32(v: &Value) -> Result<f32, String> {
         return Err("number must be finite and fit in f32".to_string());
     }
     Ok(number)
+}
+
+/// Read a JSON value as a boolean switch, accepting booleans and their common
+/// `on`/`off` (or `1`/`0`) spellings.
+fn as_bool(v: &Value) -> Result<bool, String> {
+    if let Some(value) = v.as_bool() {
+        return Ok(value);
+    }
+    match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("true" | "on" | "1") => Ok(true),
+        Some("false" | "off" | "0") => Ok(false),
+        _ => Err("expected a boolean (true/false or on/off)".to_string()),
+    }
 }
 
 /// Read a JSON value as `i32`, accepting numbers and numeric strings.

@@ -16,7 +16,8 @@ plugins and as a **standalone application**. The workspace uses Rust 2024 and th
 cargo xtask bundle osc3-mcp-rust --release
 
 # Run the standalone host (opens the GUI in a window with audio I/O)
-cargo run                 # debug; cargo run --release for realtime-usable audio
+cargo run --release
+# debug; cargo run --release for realtime-usable audio
 
 # Type-check / compile without bundling
 cargo build

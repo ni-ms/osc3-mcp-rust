@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use vizia_plug::vizia::prelude::*;
 
 use crate::SineParams;
-use crate::ai::llm::{AiConfig, Completion, run_tool_rounds};
+use crate::ai::llm::{AiConfig, Completion, RoundOptions, run_tool_rounds};
 use crate::ai::tools;
 
 use super::separate::Stem;
@@ -37,16 +37,23 @@ fn system_prompt() -> &'static str {
     )
 }
 
-/// Run the AI match for `stem`. Always ends by emitting `JobDone` so the UI
+/// Everything one cloud match needs from its caller.
+pub struct CloudMatch<'a> {
+    pub params: &'a SineParams,
+    pub cfg: &'a AiConfig,
+    pub stem: &'a Stem,
+    pub client: &'a reqwest::Client,
+}
+
+/// Run the AI match for a stem. Always ends by emitting `JobDone` so the UI
 /// clears its busy state. Obsolete operations exit without publishing results.
-pub async fn match_cloud(
-    proxy: &mut ContextProxy,
-    params: &SineParams,
-    cfg: &AiConfig,
-    stem: &Stem,
-    ticket: JobTicket,
-    client: &reqwest::Client,
-) {
+pub async fn match_cloud(proxy: &mut ContextProxy, ticket: JobTicket, request: CloudMatch<'_>) {
+    let CloudMatch {
+        params,
+        cfg,
+        stem,
+        client,
+    } = request;
     if !ticket.is_current() {
         return;
     }
@@ -87,16 +94,20 @@ pub async fn match_cloud(
     ];
 
     let executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::AudioCopy);
-    let reply =
-        match run_tool_rounds(client, cfg, &ticket, proxy, executor, messages, MAX_ROUNDS).await {
-            Ok(Completion::Reply(text)) if text.trim().is_empty() => {
-                format!("Matched \"{}\".", stem.label)
-            }
-            Ok(Completion::Reply(text)) => text,
-            Ok(Completion::RoundLimit) => "Stopped after too many tool calls.".into(),
-            Err(error) if ticket.is_current() => error,
-            Ok(Completion::Cancelled) | Err(_) => return,
-        };
+    let options = RoundOptions {
+        client,
+        cfg,
+        limit: MAX_ROUNDS,
+    };
+    let reply = match run_tool_rounds(options, &ticket, proxy, executor, messages).await {
+        Ok(Completion::Reply(text)) if text.trim().is_empty() => {
+            format!("Matched \"{}\".", stem.label)
+        }
+        Ok(Completion::Reply(text)) => text,
+        Ok(Completion::RoundLimit) => "Stopped after too many tool calls.".into(),
+        Err(error) if ticket.is_current() => error,
+        Ok(Completion::Cancelled) | Err(_) => return,
+    };
     let _ = proxy.emit(AudioCopyEvent::JobDone(ticket, reply));
 }
 

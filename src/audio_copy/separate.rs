@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use rustfft::{FftPlanner, num_complex::Complex};
+use rustfft::{Fft, FftPlanner, num_complex::Complex};
 
 use super::decode::Clip;
 
@@ -21,6 +21,8 @@ const FRAME: usize = 2048;
 const HOP: usize = 512;
 /// Half-width of the median filter (window = 2*HALF+1 = 17).
 const MEDIAN_HALF: usize = 8;
+/// Median window length.
+const MEDIAN_WIDTH: usize = 2 * MEDIAN_HALF + 1;
 
 /// Whether a stem is the unprocessed mix, a tonal band, or a percussive band.
 /// The local matcher uses this to pick a sensible starting patch.
@@ -120,194 +122,351 @@ fn check_stopped(stopped: &dyn Fn() -> bool) -> Result<(), String> {
     }
 }
 
-fn dsp_separate_cancellable(clip: &Clip, stopped: &dyn Fn() -> bool) -> Result<Vec<Stem>, String> {
-    check_stopped(stopped)?;
-    if clip.sample_rate == 0 || clip.sample_rate > 384_000 || clip.samples.len() > 30 * 384_000 {
-        return Err("Clip exceeds the processing budget.".into());
-    }
-    let sr = clip.sample_rate;
-    let signal = clip.samples.as_slice();
-    let n = signal.len();
-    if n < FRAME {
-        return Err("clip is too short to separate (need ≥ ~50 ms)".to_string());
-    }
+/// Clamp a median-window tap to the valid index range.
+fn clamped_tap(index: usize, offset: usize, half: usize, len: usize) -> usize {
+    (index as isize + offset as isize - half as isize).clamp(0, len as isize - 1) as usize
+}
 
-    let half = FRAME / 2;
-    let nbins = half + 1; // 0..=Nyquist
-    let num_frames = n.div_ceil(HOP);
-    let window = hann(FRAME);
+/// One forward STFT pass: complex frames plus the half-spectrum magnitude.
+struct Spectrogram {
+    frames: Vec<Complex<f32>>,
+    magnitude: Vec<f32>,
+    num_frames: usize,
+    nbins: usize,
+    window: Vec<f32>,
+}
 
-    let mut planner = FftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(FRAME);
-    let ifft = planner.plan_fft_inverse(FRAME);
+impl Spectrogram {
+    fn analyze(signal: &[f32], stopped: &dyn Fn() -> bool) -> Result<Self, String> {
+        let nbins = FRAME / 2 + 1;
+        let num_frames = signal.len().div_ceil(HOP);
+        let window = hann(FRAME);
 
-    // --- Forward STFT: store complex frames + half-spectrum magnitude. ---
-    let zero = Complex::new(0.0f32, 0.0f32);
-    let mut frames = vec![zero; num_frames * FRAME];
-    let mut mag = vec![0.0f32; num_frames * nbins];
-    let mut scratch = vec![zero; FRAME];
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(FRAME);
 
-    for t in 0..num_frames {
-        check_stopped(stopped)?;
-        let start = t * HOP;
-        for (i, (slot, &w)) in scratch.iter_mut().zip(window.iter()).enumerate() {
-            let idx = start + i;
-            let s = if idx < n { signal[idx] } else { 0.0 };
-            *slot = Complex::new(s * w, 0.0);
-        }
-        fft.process(&mut scratch);
-        let fbase = t * FRAME;
-        frames[fbase..fbase + FRAME].copy_from_slice(&scratch);
-        let mbase = t * nbins;
-        for (slot, c) in mag[mbase..mbase + nbins].iter_mut().zip(scratch.iter()) {
-            *slot = c.norm();
-        }
-    }
+        let zero = Complex::new(0.0f32, 0.0f32);
+        let mut frames = vec![zero; num_frames * FRAME];
+        let mut magnitude = vec![0.0f32; num_frames * nbins];
+        let mut scratch = vec![zero; FRAME];
 
-    // --- Median-filtered harmonic (across time) & percussive (across freq) masks. ---
-    let mut hmask = vec![0.0f32; num_frames * nbins];
-    let mut pmask = vec![0.0f32; num_frames * nbins];
-    let mut med = Vec::with_capacity(2 * MEDIAN_HALF + 1);
-
-    // Harmonic: median along the time axis for each frequency bin.
-    for k in 0..nbins {
-        check_stopped(stopped)?;
         for t in 0..num_frames {
             check_stopped(stopped)?;
-            med.clear();
-            for d in 0..(2 * MEDIAN_HALF + 1) {
-                let tt = (t as isize + d as isize - MEDIAN_HALF as isize)
-                    .clamp(0, num_frames as isize - 1) as usize;
-                med.push(mag[tt * nbins + k]);
+            fill_windowed(&mut scratch, signal, t * HOP, &window);
+            fft.process(&mut scratch);
+            let fbase = t * FRAME;
+            frames[fbase..fbase + FRAME].copy_from_slice(&scratch);
+            let mbase = t * nbins;
+            for (slot, c) in magnitude[mbase..mbase + nbins]
+                .iter_mut()
+                .zip(scratch.iter())
+            {
+                *slot = c.norm();
             }
-            hmask[t * nbins + k] = median(&mut med);
         }
-    }
 
-    // Percussive: median along the frequency axis for each frame.
-    for t in 0..num_frames {
+        Ok(Self {
+            frames,
+            magnitude,
+            num_frames,
+            nbins,
+            window,
+        })
+    }
+}
+
+/// Window one hop of `signal` into `scratch`, zero-padding past the end.
+fn fill_windowed(scratch: &mut [Complex<f32>], signal: &[f32], start: usize, window: &[f32]) {
+    for (i, (slot, &w)) in scratch.iter_mut().zip(window.iter()).enumerate() {
+        let sample = signal.get(start + i).copied().unwrap_or(0.0);
+        *slot = Complex::new(sample * w, 0.0);
+    }
+}
+
+/// Harmonic/percussive soft masks.
+struct Masks {
+    harmonic: Vec<f32>,
+    percussive: Vec<f32>,
+}
+
+impl Masks {
+    fn from_spectrogram(s: &Spectrogram, stopped: &dyn Fn() -> bool) -> Result<Self, String> {
+        let mut harmonic = median_time(s, stopped)?;
+        let mut percussive = median_frequency(s, stopped)?;
+        soft_masks(&mut harmonic, &mut percussive, stopped)?;
+        Ok(Self {
+            harmonic,
+            percussive,
+        })
+    }
+}
+
+/// Median along the time axis for each frequency bin.
+fn median_time(s: &Spectrogram, stopped: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    let mut mask = vec![0.0f32; s.num_frames * s.nbins];
+    let mut med = Vec::with_capacity(MEDIAN_WIDTH);
+    for k in 0..s.nbins {
         check_stopped(stopped)?;
-        let mbase = t * nbins;
-        for k in 0..nbins {
+        for t in 0..s.num_frames {
+            check_stopped(stopped)?;
             med.clear();
-            for d in 0..(2 * MEDIAN_HALF + 1) {
-                let kk = (k as isize + d as isize - MEDIAN_HALF as isize)
-                    .clamp(0, nbins as isize - 1) as usize;
-                med.push(mag[mbase + kk]);
-            }
-            pmask[mbase + k] = median(&mut med);
+            med.extend(
+                (0..MEDIAN_WIDTH).map(|d| {
+                    s.magnitude[clamped_tap(t, d, MEDIAN_HALF, s.num_frames) * s.nbins + k]
+                }),
+            );
+            mask[t * s.nbins + k] = median(&mut med);
         }
     }
+    Ok(mask)
+}
 
-    // Soft (power) Wiener-style masks: h²/(h²+p²), p²/(h²+p²).
-    for i in 0..num_frames * nbins {
+/// Median along the frequency axis for each frame.
+fn median_frequency(s: &Spectrogram, stopped: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    let mut mask = vec![0.0f32; s.num_frames * s.nbins];
+    let mut med = Vec::with_capacity(MEDIAN_WIDTH);
+    for t in 0..s.num_frames {
+        check_stopped(stopped)?;
+        let mbase = t * s.nbins;
+        for k in 0..s.nbins {
+            med.clear();
+            med.extend(
+                (0..MEDIAN_WIDTH)
+                    .map(|d| s.magnitude[mbase + clamped_tap(k, d, MEDIAN_HALF, s.nbins)]),
+            );
+            mask[mbase + k] = median(&mut med);
+        }
+    }
+    Ok(mask)
+}
+
+/// Turn the median estimates into power Wiener masks in place.
+fn soft_masks(
+    harmonic: &mut [f32],
+    percussive: &mut [f32],
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    for i in 0..harmonic.len() {
         if i % 4096 == 0 {
             check_stopped(stopped)?;
         }
-        let h = hmask[i];
-        let p = pmask[i];
+        let h = harmonic[i];
+        let p = percussive[i];
         let denom = h * h + p * p + 1e-9;
-        hmask[i] = h * h / denom;
-        pmask[i] = p * p / denom;
+        harmonic[i] = h * h / denom;
+        percussive[i] = p * p / denom;
     }
+    Ok(())
+}
 
-    // Overlap-add normalization (sum of window² at each output sample) — shared
-    // by every reconstructed stem.
-    let out_len = n;
+/// Overlap-add normalization (sum of window² at each output sample) — shared by
+/// every reconstructed stem.
+fn overlap_norm(
+    window: &[f32],
+    num_frames: usize,
+    out_len: usize,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
     let mut norm = vec![0.0f32; out_len];
     for t in 0..num_frames {
         check_stopped(stopped)?;
-        let start = t * HOP;
-        for (i, &w) in window.iter().enumerate() {
-            let idx = start + i;
-            if idx < out_len {
-                norm[idx] += w * w;
-            }
+        add_window_square(&mut norm, window, t * HOP);
+    }
+    Ok(norm)
+}
+
+fn add_window_square(norm: &mut [f32], window: &[f32], start: usize) {
+    for (i, &w) in window.iter().enumerate() {
+        if let Some(slot) = norm.get_mut(start + i) {
+            *slot += w * w;
         }
     }
+}
 
-    let bin_hz = sr as f32 / FRAME as f32;
-    let inv_scale = 1.0 / FRAME as f32;
+/// One frequency band of a stem, defined against the full spectrum.
+struct StemDef {
+    label: &'static str,
+    harmonic: bool,
+    lo: f32,
+    hi: f32,
+    kind: StemKind,
+}
 
-    // Reconstruct one stem = (harmonic|percussive mask) × [lo, hi) band mask.
-    let mut recon_buf = vec![zero; FRAME];
-    let mut reconstruct = |use_harm: bool, lo: f32, hi: f32| -> Result<Vec<f32>, String> {
-        let mut out = vec![0.0f32; out_len];
-        for t in 0..num_frames {
-            check_stopped(stopped)?;
-            let fbase = t * FRAME;
-            let mbase = t * nbins;
-            for kk in 0..FRAME {
-                // Mirror the upper half onto the half-spectrum mask so the
-                // masked spectrum stays conjugate-symmetric (→ real iFFT).
-                let k = if kk <= half { kk } else { FRAME - kk };
-                let base = if use_harm {
-                    hmask[mbase + k]
-                } else {
-                    pmask[mbase + k]
-                };
-                let freq = k as f32 * bin_hz;
-                let bandm = if freq >= lo && freq < hi { 1.0 } else { 0.0 };
-                recon_buf[kk] = frames[fbase + kk] * (base * bandm);
-            }
-            ifft.process(&mut recon_buf);
-            let start = t * HOP;
-            for (i, &w) in window.iter().enumerate() {
-                let idx = start + i;
-                if idx < out_len {
-                    out[idx] += recon_buf[i].re * inv_scale * w;
-                }
-            }
+fn stem_defs(nyquist: f32) -> [StemDef; 5] {
+    [
+        StemDef {
+            label: "Bass",
+            harmonic: true,
+            lo: 0.0,
+            hi: 250.0,
+            kind: StemKind::Harmonic,
+        },
+        StemDef {
+            label: "Keys / pluck",
+            harmonic: true,
+            lo: 250.0,
+            hi: 2000.0,
+            kind: StemKind::Harmonic,
+        },
+        StemDef {
+            label: "Lead / bright",
+            harmonic: true,
+            lo: 2000.0,
+            hi: nyquist,
+            kind: StemKind::Harmonic,
+        },
+        StemDef {
+            label: "Kick / low perc",
+            harmonic: false,
+            lo: 0.0,
+            hi: 1500.0,
+            kind: StemKind::Percussive,
+        },
+        StemDef {
+            label: "Hi-hats / cymbals",
+            harmonic: false,
+            lo: 1500.0,
+            hi: nyquist,
+            kind: StemKind::Percussive,
+        },
+    ]
+}
+
+/// Inverse-STFT overlap-add for one band at a time.
+struct Reconstructor<'a> {
+    spectrogram: &'a Spectrogram,
+    masks: &'a Masks,
+    norm: &'a [f32],
+    ifft: Arc<dyn Fft<f32>>,
+    bin_hz: f32,
+    inv_scale: f32,
+    out_len: usize,
+    sample_rate: u32,
+    stopped: &'a dyn Fn() -> bool,
+}
+
+impl Reconstructor<'_> {
+    fn reconstruct(&mut self, def: &StemDef) -> Result<Vec<f32>, String> {
+        let mut out = vec![0.0f32; self.out_len];
+        let mut buf = vec![Complex::new(0.0f32, 0.0f32); FRAME];
+        for t in 0..self.spectrogram.num_frames {
+            check_stopped(self.stopped)?;
+            self.mask_frame(&mut buf, t, def);
+            self.ifft.process(&mut buf);
+            self.overlap_add(&mut out, &buf, t * HOP);
         }
-        for (o, nrm) in out.iter_mut().zip(norm.iter()) {
-            if *nrm > 1e-6 {
-                *o /= *nrm;
-            }
-        }
-        check_stopped(stopped)?;
+        normalize(&mut out, self.norm);
+        check_stopped(self.stopped)?;
         Ok(out)
-    };
+    }
 
-    let nyquist = sr as f32 / 2.0;
-    let full_rms = rms(signal).max(1e-6);
-
-    // (label, harmonic?, lo Hz, hi Hz, kind)
-    let defs: [(&str, bool, f32, f32, StemKind); 5] = [
-        ("Bass", true, 0.0, 250.0, StemKind::Harmonic),
-        ("Keys / pluck", true, 250.0, 2000.0, StemKind::Harmonic),
-        ("Lead / bright", true, 2000.0, nyquist, StemKind::Harmonic),
-        ("Kick / low perc", false, 0.0, 1500.0, StemKind::Percussive),
-        (
-            "Hi-hats / cymbals",
-            false,
-            1500.0,
-            nyquist,
-            StemKind::Percussive,
-        ),
-    ];
-
-    // Always offer the unprocessed mix first.
-    let mut stems = vec![Stem {
-        label: "Full mix".to_string(),
-        samples: clip.samples.clone(),
-        sample_rate: sr,
-        kind: StemKind::Full,
-    }];
-
-    for (label, harm, lo, hi, kind) in defs {
-        let sig = reconstruct(harm, lo, hi)?;
-        // Drop near-silent bands so the list isn't cluttered with empty stems.
-        if rms(&sig) > 0.04 * full_rms {
-            stems.push(Stem {
-                label: label.to_string(),
-                samples: Arc::new(sig),
-                sample_rate: sr,
-                kind,
-            });
+    /// Mask one frame's spectrum, mirroring the upper half so the inverse stays
+    /// conjugate-symmetric (→ real iFFT).
+    fn mask_frame(&self, buf: &mut [Complex<f32>], t: usize, def: &StemDef) {
+        let fbase = t * FRAME;
+        let mbase = t * self.spectrogram.nbins;
+        for (kk, slot) in buf.iter_mut().enumerate() {
+            *slot = self.spectrogram.frames[fbase + kk] * self.bin_mask(kk, mbase, def);
         }
     }
 
-    Ok(stems)
+    fn bin_mask(&self, kk: usize, mbase: usize, def: &StemDef) -> f32 {
+        let half = FRAME / 2;
+        let k = if kk <= half { kk } else { FRAME - kk };
+        let mask = if def.harmonic {
+            self.masks.harmonic[mbase + k]
+        } else {
+            self.masks.percussive[mbase + k]
+        };
+        let freq = k as f32 * self.bin_hz;
+        let band = if freq >= def.lo && freq < def.hi {
+            1.0
+        } else {
+            0.0
+        };
+        mask * band
+    }
+
+    fn overlap_add(&self, out: &mut [f32], frame: &[Complex<f32>], start: usize) {
+        for (i, (&sample, &w)) in frame.iter().zip(self.spectrogram.window.iter()).enumerate() {
+            if let Some(slot) = out.get_mut(start + i) {
+                *slot += sample.re * self.inv_scale * w;
+            }
+        }
+    }
+
+    fn stems(&mut self, clip: &Clip, signal: &[f32]) -> Result<Vec<Stem>, String> {
+        let nyquist = self.sample_rate as f32 / 2.0;
+        let full_rms = rms(signal).max(1e-6);
+        // Always offer the unprocessed mix first.
+        let mut stems = vec![Stem {
+            label: "Full mix".to_string(),
+            samples: clip.samples.clone(),
+            sample_rate: self.sample_rate,
+            kind: StemKind::Full,
+        }];
+        for def in stem_defs(nyquist) {
+            let samples = self.reconstruct(&def)?;
+            // Drop near-silent bands so the list isn't cluttered with empty stems.
+            if rms(&samples) > 0.04 * full_rms {
+                stems.push(Stem {
+                    label: def.label.to_string(),
+                    samples: Arc::new(samples),
+                    sample_rate: self.sample_rate,
+                    kind: def.kind,
+                });
+            }
+        }
+        Ok(stems)
+    }
+}
+
+fn normalize(out: &mut [f32], norm: &[f32]) {
+    for (o, &nrm) in out.iter_mut().zip(norm.iter()) {
+        if nrm > 1e-6 {
+            *o /= nrm;
+        }
+    }
+}
+
+fn validate_clip(clip: &Clip) -> Result<(), String> {
+    if clip.sample_rate == 0 || clip.sample_rate > 384_000 || clip.samples.len() > 30 * 384_000 {
+        return Err("Clip exceeds the processing budget.".into());
+    }
+    if clip.samples.len() < FRAME {
+        return Err("clip is too short to separate (need ≥ ~50 ms)".to_string());
+    }
+    Ok(())
+}
+
+fn dsp_separate_cancellable(clip: &Clip, stopped: &dyn Fn() -> bool) -> Result<Vec<Stem>, String> {
+    check_stopped(stopped)?;
+    validate_clip(clip)?;
+    let signal = clip.samples.as_slice();
+
+    let spectrogram = Spectrogram::analyze(signal, stopped)?;
+    let masks = Masks::from_spectrogram(&spectrogram, stopped)?;
+    let norm = overlap_norm(
+        &spectrogram.window,
+        spectrogram.num_frames,
+        signal.len(),
+        stopped,
+    )?;
+
+    let mut planner = FftPlanner::<f32>::new();
+    let ifft = planner.plan_fft_inverse(FRAME);
+    let mut reconstructor = Reconstructor {
+        spectrogram: &spectrogram,
+        masks: &masks,
+        norm: &norm,
+        ifft,
+        bin_hz: clip.sample_rate as f32 / FRAME as f32,
+        inv_scale: 1.0 / FRAME as f32,
+        out_len: signal.len(),
+        sample_rate: clip.sample_rate,
+        stopped,
+    };
+    reconstructor.stems(clip, signal)
 }
 
 #[cfg(test)]

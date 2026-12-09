@@ -32,6 +32,58 @@ fn d_release() -> f32 {
     1.0
 }
 
+// Defaults for the v2 effects fields so presets saved before the Effects tab
+// still load with every effect bypassed. `preset_tests` keeps them in sync with
+// `EffectsParams::default`.
+fn d_fx_off() -> bool {
+    false
+}
+fn d_fx_dist_drive() -> f32 {
+    0.3
+}
+fn d_fx_dist_mix() -> f32 {
+    1.0
+}
+fn d_fx_fl_rate() -> f32 {
+    0.5
+}
+fn d_fx_fl_depth() -> f32 {
+    0.5
+}
+fn d_fx_fl_fb() -> f32 {
+    0.5
+}
+fn d_fx_fl_mix() -> f32 {
+    0.5
+}
+fn d_fx_ch_rate() -> f32 {
+    0.8
+}
+fn d_fx_ch_depth() -> f32 {
+    0.5
+}
+fn d_fx_ch_mix() -> f32 {
+    0.5
+}
+fn d_fx_dly_time() -> f32 {
+    350.0
+}
+fn d_fx_dly_fb() -> f32 {
+    0.35
+}
+fn d_fx_dly_mix() -> f32 {
+    0.3
+}
+fn d_fx_rev_size() -> f32 {
+    0.5
+}
+fn d_fx_rev_damp() -> f32 {
+    0.5
+}
+fn d_fx_rev_mix() -> f32 {
+    0.3
+}
+
 /// A complete, serializable snapshot of the synth's parameters.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PresetData {
@@ -99,6 +151,52 @@ pub struct PresetData {
     pub filter_sustain: f32,
     #[serde(default = "d_release")]
     pub filter_release: f32,
+
+    // --- Effects (missing in older presets: bypassed defaults) ---
+    #[serde(default = "d_fx_off")]
+    pub fx_dist_on: bool,
+    #[serde(default = "d_fx_dist_drive")]
+    pub fx_dist_drive: f32,
+    #[serde(default = "d_fx_dist_mix")]
+    pub fx_dist_mix: f32,
+
+    #[serde(default = "d_fx_off")]
+    pub fx_fl_on: bool,
+    #[serde(default = "d_fx_fl_rate")]
+    pub fx_fl_rate: f32,
+    #[serde(default = "d_fx_fl_depth")]
+    pub fx_fl_depth: f32,
+    #[serde(default = "d_fx_fl_fb")]
+    pub fx_fl_fb: f32,
+    #[serde(default = "d_fx_fl_mix")]
+    pub fx_fl_mix: f32,
+
+    #[serde(default = "d_fx_off")]
+    pub fx_ch_on: bool,
+    #[serde(default = "d_fx_ch_rate")]
+    pub fx_ch_rate: f32,
+    #[serde(default = "d_fx_ch_depth")]
+    pub fx_ch_depth: f32,
+    #[serde(default = "d_fx_ch_mix")]
+    pub fx_ch_mix: f32,
+
+    #[serde(default = "d_fx_off")]
+    pub fx_dly_on: bool,
+    #[serde(default = "d_fx_dly_time")]
+    pub fx_dly_time: f32,
+    #[serde(default = "d_fx_dly_fb")]
+    pub fx_dly_fb: f32,
+    #[serde(default = "d_fx_dly_mix")]
+    pub fx_dly_mix: f32,
+
+    #[serde(default = "d_fx_off")]
+    pub fx_rev_on: bool,
+    #[serde(default = "d_fx_rev_size")]
+    pub fx_rev_size: f32,
+    #[serde(default = "d_fx_rev_damp")]
+    pub fx_rev_damp: f32,
+    #[serde(default = "d_fx_rev_mix")]
+    pub fx_rev_mix: f32,
 }
 
 // The flat serialized DTO remains the saved-format compatibility boundary.
@@ -151,6 +249,9 @@ macro_rules! preset_adapter {
     (@write int $p:ident, $id:expr, $value:expr) => {
         ParameterWrite::from_value($p, $id, ParameterValue::Int($value))
     };
+    (@write bool $p:ident, $id:expr, $value:expr) => {
+        ParameterWrite::from_value($p, $id, ParameterValue::Bool($value))
+    };
     (@write enum $p:ident, $id:expr, $value:expr) => {
         ParameterWrite::new($p, $id.descriptor().name, &serde_json::json!($value))
     };
@@ -164,6 +265,12 @@ macro_rules! preset_adapter {
         match $id.read_effective($p) {
             ParameterValue::Int(value) => value,
             _ => unreachable!("preset integer field mapped to a different catalog type"),
+        }
+    };
+    (@read bool $p:ident, $id:expr) => {
+        match $id.read_effective($p) {
+            ParameterValue::Bool(value) => value,
+            _ => unreachable!("preset bool field mapped to a different catalog type"),
         }
     };
     (@read enum $p:ident, $id:expr) => {
@@ -218,6 +325,26 @@ preset_adapter! {
     filter_decay: FilterDecay => float,
     filter_sustain: FilterSustain => float,
     filter_release: FilterRelease => float,
+    fx_dist_on: FxDistOn => bool,
+    fx_dist_drive: FxDistDrive => float,
+    fx_dist_mix: FxDistMix => float,
+    fx_fl_on: FxFlOn => bool,
+    fx_fl_rate: FxFlRate => float,
+    fx_fl_depth: FxFlDepth => float,
+    fx_fl_fb: FxFlFb => float,
+    fx_fl_mix: FxFlMix => float,
+    fx_ch_on: FxChOn => bool,
+    fx_ch_rate: FxChRate => float,
+    fx_ch_depth: FxChDepth => float,
+    fx_ch_mix: FxChMix => float,
+    fx_dly_on: FxDlyOn => bool,
+    fx_dly_time: FxDlyTime => float,
+    fx_dly_fb: FxDlyFb => float,
+    fx_dly_mix: FxDlyMix => float,
+    fx_rev_on: FxRevOn => bool,
+    fx_rev_size: FxRevSize => float,
+    fx_rev_damp: FxRevDamp => float,
+    fx_rev_mix: FxRevMix => float,
 }
 
 /// `<config-dir>/TripleOscSynth`, falling back to `./TripleOscSynth` if the OS

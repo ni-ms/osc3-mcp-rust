@@ -52,11 +52,12 @@ fn settled_params(params: &mut SineParams, preset: &PresetData) {
     let values = serde_json::to_value(preset).unwrap();
     for (id, pointer, _) in params.param_map() {
         if let nice_plug::params::internals::ParamPtr::FloatParam(pointer) = pointer {
-            let field = FIELD_IDS
-                .iter()
-                .find(|(_, host_id)| *host_id == id)
-                .unwrap()
-                .0;
+            // Effects params postdate these fixtures; their missing preset keys
+            // deserialize to the bypassed defaults, so leaving their smoothers
+            // alone keeps the historical render unchanged.
+            let Some((field, _)) = FIELD_IDS.iter().find(|(_, host_id)| *host_id == id) else {
+                continue;
+            };
             // params owns the pointee; this only prepares the settled test patch.
             unsafe { &*pointer }
                 .smoothed

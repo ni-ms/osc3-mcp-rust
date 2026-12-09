@@ -61,11 +61,13 @@ fn missing_key_emits_match_done_without_sending_audio() {
         .unwrap()
         .block_on(match_cloud(
             &mut proxy,
-            &SineParams::default(),
-            &AiConfig::default(),
-            &stem,
             ticket,
-            &reqwest::Client::new(),
+            CloudMatch {
+                params: &SineParams::default(),
+                cfg: &AiConfig::default(),
+                stem: &stem,
+                client: &reqwest::Client::new(),
+            },
         ));
     let mut events = events.0.lock().unwrap();
     assert_eq!(events.len(), 1);
@@ -102,11 +104,13 @@ fn cloud_match_uploads_wav_executes_tool_and_finishes() {
         .unwrap()
         .block_on(match_cloud(
             &mut proxy,
-            &params,
-            &cfg,
-            &stem,
             ticket,
-            &reqwest::Client::new(),
+            CloudMatch {
+                params: &params,
+                cfg: &cfg,
+                stem: &stem,
+                client: &reqwest::Client::new(),
+            },
         ));
     let requests = worker.join().unwrap();
     let audio = &requests[0]["messages"][1]["content"][1]["input_audio"];
@@ -166,11 +170,13 @@ fn cloud_matching_preserves_six_round_cap_and_feature_completion() {
         .unwrap()
         .block_on(match_cloud(
             &mut proxy,
-            &params,
-            &cfg,
-            &stem,
             ticket,
-            &reqwest::Client::new(),
+            CloudMatch {
+                params: &params,
+                cfg: &cfg,
+                stem: &stem,
+                client: &reqwest::Client::new(),
+            },
         ));
     assert_eq!(server.join().unwrap().len(), 6);
     let mut completion = Vec::new();
@@ -204,11 +210,13 @@ fn invalid_audio_and_cancelled_jobs_emit_no_upload_or_parameter_command() {
             .unwrap()
             .block_on(match_cloud(
                 &mut proxy,
-                &SineParams::default(),
-                &cfg,
-                &stem,
                 ticket,
-                &reqwest::Client::new(),
+                CloudMatch {
+                    params: &SineParams::default(),
+                    cfg: &cfg,
+                    stem: &stem,
+                    client: &reqwest::Client::new(),
+                },
             ));
         let mut captured = events.0.lock().unwrap();
         assert_eq!(captured.len(), 1);
@@ -233,11 +241,13 @@ fn invalid_audio_and_cancelled_jobs_emit_no_upload_or_parameter_command() {
         .unwrap()
         .block_on(match_cloud(
             &mut proxy,
-            &SineParams::default(),
-            &AiConfig::default(),
-            &stem,
             ticket,
-            &reqwest::Client::new(),
+            CloudMatch {
+                params: &SineParams::default(),
+                cfg: &AiConfig::default(),
+                stem: &stem,
+                client: &reqwest::Client::new(),
+            },
         ));
     assert!(events.0.lock().unwrap().is_empty());
 }

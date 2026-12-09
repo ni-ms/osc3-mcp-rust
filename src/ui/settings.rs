@@ -10,6 +10,7 @@
 
 use vizia_plug::vizia::prelude::*;
 
+use crate::ai::cli_agent::{CliKind, resolve_binary};
 use crate::ai::llm::{AiConfig, AiProvider, SUGGESTED_MODELS, SUGGESTED_OLLAMA_MODELS};
 
 pub const SETTINGS_CSS: &str = r#"
@@ -40,16 +41,29 @@ pub const SETTINGS_CSS: &str = r#"
         background-color: #f0edfc;
         border: 1px solid #b6accf;
         corner-radius: 10px;
-        padding: 18px;
-        gap: 14px;
+        padding: 16px;
+        gap: 12px;
     }
-    .settings-titlerow { height: 22px; gap: 8px; alignment: center; }
-    .settings-label { color: #261d40; font-size: 13px; font-weight: 700; width: 1s; }
-    .settings-sublabel { color: #514664; font-size: 10px; font-weight: 600; }
-    .settings-hint { color: #594f6d; font-size: 9px; }
+    .settings-titlerow { height: 24px; gap: 8px; alignment: center; }
+    .settings-label {
+        color: #261d40;
+        font-size: 13px;
+        font-weight: 700;
+        width: 1s;
+        height: 24px;
+        alignment: left;
+    }
+    .settings-sublabel {
+        color: #514664;
+        font-size: 10px;
+        font-weight: 600;
+        height: 14px;
+        alignment: left;
+    }
+    .settings-hint { color: #594f6d; font-size: 9px; alignment: left; }
 
-    /* ---- Body: left rail + content ---- */
-    .settings-body { height: 420px; gap: 18px; }
+    /* ---- Body: fixed rail + scrollable content column ---- */
+    .settings-body { height: 420px; gap: 16px; }
     .settings-rail { width: 150px; gap: 4px; }
     .nav-item {
         height: 34px;
@@ -69,8 +83,15 @@ pub const SETTINGS_CSS: &str = r#"
         border-color: #6241b8;
         color: #261d40;
     }
-    .settings-content { width: 1s; gap: 10px; }
-    .section-title { color: #261d40; font-size: 13px; font-weight: 700; }
+    .settings-scroll { width: 1s; height: 1s; }
+    .settings-content { width: 1s; height: auto; gap: 8px; padding-right: 8px; }
+    .section-title {
+        color: #261d40;
+        font-size: 13px;
+        font-weight: 700;
+        height: 18px;
+        alignment: left;
+    }
 
     .settings-input {
         background-color: #faf8ff;
@@ -80,13 +101,14 @@ pub const SETTINGS_CSS: &str = r#"
         font-size: 11px;
         height: 28px;
         padding-left: 8px;
+        width: 1s;
     }
     .settings-input:focus-visible { border-color: #6241b8; }
 
     /* ---- Provider radio ---- */
     button.radio-row {
-        height: 40px;
-        gap: 10px;
+        height: 44px;
+        gap: 12px;
         alignment: left;
         padding-left: 12px;
         padding-right: 12px;
@@ -106,12 +128,14 @@ pub const SETTINGS_CSS: &str = r#"
         background-color: transparent;
     }
     .radio-dot.on { border-color: #6241b8; background-color: #6241b8; }
-    .radio-title { color: #261d40; font-size: 11px; font-weight: 700; }
-    .radio-sub { color: #594f6d; font-size: 9px; }
+    .radio-copy { gap: 2px; alignment: left; }
+    .radio-title { color: #261d40; font-size: 11px; font-weight: 700; alignment: left; }
+    .radio-sub { color: #594f6d; font-size: 9px; alignment: left; }
 
     /* ---- Model quick-pick chips ---- */
-    .settings-models { gap: 6px; height: 26px; }
+    .settings-models { gap: 6px; height: 26px; alignment: left; }
     .model-btn {
+        height: 22px;
         background-color: #e1dcf4;
         border: 1px solid #b6accf;
         corner-radius: 4px;
@@ -127,9 +151,16 @@ pub const SETTINGS_CSS: &str = r#"
     /* ---- About ---- */
     .about-name { color: #261d40; font-size: 18px; font-weight: 800; }
     .about-tag { color: #6241b8; font-size: 10px; font-weight: 700; }
-    .about-row { gap: 6px; alignment: left; height: 16px; }
-    .about-key { color: #594f6d; font-size: 10px; font-weight: 700; width: 70px; }
-    .about-val { color: #362953; font-size: 10px; }
+    .about-row { gap: 8px; alignment: left; height: 16px; }
+    .about-key {
+        color: #594f6d;
+        font-size: 10px;
+        font-weight: 700;
+        width: 72px;
+        height: 16px;
+        alignment: left;
+    }
+    .about-val { color: #362953; font-size: 10px; height: 16px; alignment: left; }
     .about-body { color: #514664; font-size: 10px; line-height: 1.5; }
 
     .placeholder {
@@ -138,6 +169,7 @@ pub const SETTINGS_CSS: &str = r#"
         line-height: 1.5;
     }
 
+    .settings-done-row { height: 28px; alignment: right; }
     .settings-done {
         height: 28px;
         background-color: #6241b8;
@@ -151,7 +183,7 @@ pub const SETTINGS_CSS: &str = r#"
     .settings-done:hover { background-color: #5232a4; }
     .settings-close {
         width: 24px;
-        height: 22px;
+        height: 24px;
         background-color: transparent;
         color: #514664;
         font-size: 13px;
@@ -181,6 +213,12 @@ pub enum SettingsEvent {
     SetGeminiModel(String),
     SetOllamaUrl(String),
     SetOllamaModel(String),
+    SetClaudeCliPath(String),
+    SetClaudeModel(String),
+    SetOpencodeCliPath(String),
+    SetOpencodeModel(String),
+    SetAntigravityCliPath(String),
+    SetAntigravityModel(String),
 }
 
 #[derive(Lens)]
@@ -194,6 +232,12 @@ pub struct SettingsState {
     pub gemini_model: String,
     pub ollama_url: String,
     pub ollama_model: String,
+    pub claude_cli_path: String,
+    pub claude_model: String,
+    pub opencode_cli_path: String,
+    pub opencode_model: String,
+    pub antigravity_cli_path: String,
+    pub antigravity_model: String,
     /// Held only so a settings write round-trips temperature unchanged.
     temperature: f32,
 }
@@ -208,6 +252,12 @@ impl SettingsState {
             gemini_model: self.gemini_model.clone(),
             ollama_url: self.ollama_url.clone(),
             ollama_model: self.ollama_model.clone(),
+            claude_cli_path: self.claude_cli_path.clone(),
+            claude_model: self.claude_model.clone(),
+            opencode_cli_path: self.opencode_cli_path.clone(),
+            opencode_model: self.opencode_model.clone(),
+            antigravity_cli_path: self.antigravity_cli_path.clone(),
+            antigravity_model: self.antigravity_model.clone(),
             temperature: self.temperature,
         };
         let _ = cfg.save();
@@ -249,6 +299,30 @@ impl Model for SettingsState {
                 self.ollama_model = m.trim().to_string();
                 self.persist();
             }
+            SettingsEvent::SetClaudeCliPath(p) => {
+                self.claude_cli_path = p.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetClaudeModel(m) => {
+                self.claude_model = m.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetOpencodeCliPath(p) => {
+                self.opencode_cli_path = p.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetOpencodeModel(m) => {
+                self.opencode_model = m.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetAntigravityCliPath(p) => {
+                self.antigravity_cli_path = p.trim().to_string();
+                self.persist();
+            }
+            SettingsEvent::SetAntigravityModel(m) => {
+                self.antigravity_model = m.trim().to_string();
+                self.persist();
+            }
         });
     }
 }
@@ -272,6 +346,12 @@ impl SettingsState {
             gemini_model: cfg.gemini_model,
             ollama_url: cfg.ollama_url,
             ollama_model: cfg.ollama_model,
+            claude_cli_path: cfg.claude_cli_path,
+            claude_model: cfg.claude_model,
+            opencode_cli_path: cfg.opencode_cli_path,
+            opencode_model: cfg.opencode_model,
+            antigravity_cli_path: cfg.antigravity_cli_path,
+            antigravity_model: cfg.antigravity_model,
             temperature: cfg.temperature,
         }
     }
@@ -305,7 +385,7 @@ fn provider_radio(cx: &mut Context, title: &str, sub: &str, value: AiProvider) {
                 Label::new(cx, title).class("radio-title");
                 Label::new(cx, sub).class("radio-sub");
             })
-            .gap(Pixels(1.0));
+            .class("radio-copy");
         })
         .width(Stretch(1.0))
         .gap(Pixels(10.0))
@@ -342,8 +422,26 @@ fn ai_section(cx: &mut Context) {
             "Local · runs on your machine",
             AiProvider::Ollama,
         );
+        provider_radio(
+            cx,
+            "Claude Code",
+            "Uses your claude login",
+            AiProvider::ClaudeCode,
+        );
+        provider_radio(
+            cx,
+            "OpenCode",
+            "Uses your opencode login",
+            AiProvider::OpenCode,
+        );
+        provider_radio(
+            cx,
+            "Antigravity",
+            "Uses your agy login",
+            AiProvider::Antigravity,
+        );
     })
-    .gap(Pixels(10.0))
+    .gap(Pixels(8.0))
     .height(Auto);
 
     Binding::new(cx, SettingsState::provider, |cx, provider| {
@@ -427,8 +525,96 @@ fn ai_section(cx: &mut Context) {
                 )
                 .class("settings-hint");
             }
+            AiProvider::ClaudeCode => {
+                cli_path_field(
+                    cx,
+                    SettingsState::claude_cli_path,
+                    SettingsEvent::SetClaudeCliPath,
+                    CliKind::ClaudeCode,
+                );
+                cli_model_field(
+                    cx,
+                    SettingsState::claude_model,
+                    SettingsEvent::SetClaudeModel,
+                    "Optional · empty uses the CLI default",
+                );
+            }
+            AiProvider::OpenCode => {
+                cli_path_field(
+                    cx,
+                    SettingsState::opencode_cli_path,
+                    SettingsEvent::SetOpencodeCliPath,
+                    CliKind::OpenCode,
+                );
+                cli_model_field(
+                    cx,
+                    SettingsState::opencode_model,
+                    SettingsEvent::SetOpencodeModel,
+                    "Provider/model slug · default opencode-go/subq-savant-1.4-free",
+                );
+            }
+            AiProvider::Antigravity => {
+                cli_path_field(
+                    cx,
+                    SettingsState::antigravity_cli_path,
+                    SettingsEvent::SetAntigravityCliPath,
+                    CliKind::Antigravity,
+                );
+                cli_model_field(
+                    cx,
+                    SettingsState::antigravity_model,
+                    SettingsEvent::SetAntigravityModel,
+                    "Optional · empty uses the CLI default",
+                );
+            }
         }
     });
+}
+
+/// CLI binary override input plus a hint showing where it resolves by default.
+fn cli_path_field(
+    cx: &mut Context,
+    path: impl Lens<Target = String> + 'static,
+    on_path: fn(String) -> SettingsEvent,
+    kind: CliKind,
+) {
+    Label::new(cx, "CLI Path").class("settings-sublabel");
+    Textbox::new(cx, path)
+        .class("settings-input")
+        .width(Stretch(1.0))
+        .on_edit(move |cx, value| cx.emit(on_path(value)));
+    let hint = cli_hint(kind);
+    Label::new(cx, hint.as_str()).class("settings-hint");
+}
+
+/// Model input for a CLI provider (`hint` explains the default).
+fn cli_model_field(
+    cx: &mut Context,
+    model: impl Lens<Target = String> + 'static,
+    on_model: fn(String) -> SettingsEvent,
+    hint: &str,
+) {
+    Label::new(cx, "Model").class("settings-sublabel");
+    Textbox::new(cx, model)
+        .class("settings-input")
+        .width(Stretch(1.0))
+        .on_edit(move |cx, value| cx.emit(on_model(value)));
+    Label::new(cx, hint).class("settings-hint");
+}
+
+/// Hint for an empty CLI path: where the binary currently resolves.
+fn cli_hint(kind: CliKind) -> String {
+    match resolve_binary(kind, "") {
+        Some(path) => format!(
+            "Empty resolves `{}` · {}",
+            kind.binary_name(),
+            path.display()
+        ),
+        None => format!(
+            "Empty searches PATH for `{}` (not found right now)",
+            kind.binary_name()
+        ),
+    }
 }
 
 /// The About section.
@@ -501,22 +687,29 @@ pub fn settings_overlay(cx: &mut Context) {
                     })
                     .class("settings-rail");
 
-                    VStack::new(cx, |cx| {
-                        Binding::new(cx, SettingsState::section, |cx, section| {
-                            match section.get(cx) {
-                                SettingsSection::Ai => ai_section(cx),
-                                SettingsSection::Colors => colors_section(cx),
-                                SettingsSection::About => about_section(cx),
-                            }
-                        });
+                    ScrollView::new(cx, |cx| {
+                        VStack::new(cx, |cx| {
+                            Binding::new(cx, SettingsState::section, |cx, section| {
+                                match section.get(cx) {
+                                    SettingsSection::Ai => ai_section(cx),
+                                    SettingsSection::Colors => colors_section(cx),
+                                    SettingsSection::About => about_section(cx),
+                                }
+                            });
+                        })
+                        .class("settings-content");
                     })
-                    .class("settings-content");
+                    .class("settings-scroll")
+                    .show_horizontal_scrollbar(false);
                 })
                 .class("settings-body");
 
-                Button::new(cx, |cx| Label::new(cx, "Done"))
-                    .on_press(|cx| cx.emit(SettingsEvent::Close))
-                    .class("settings-done");
+                HStack::new(cx, |cx| {
+                    Button::new(cx, |cx| Label::new(cx, "Done"))
+                        .on_press(|cx| cx.emit(SettingsEvent::Close))
+                        .class("settings-done");
+                })
+                .class("settings-done-row");
             })
             .class("settings-card")
             // Swallow clicks on the card so they don't reach the backdrop.

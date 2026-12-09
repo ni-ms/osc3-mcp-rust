@@ -15,7 +15,7 @@ nice-plug = { version = "0.4.2", features = ["assert_process_allocs", "standalon
 vizia_plug = { path = "vendor/vizia_plug" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "process", "io-util", "macros"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls"] }
 dirs = "7"
 

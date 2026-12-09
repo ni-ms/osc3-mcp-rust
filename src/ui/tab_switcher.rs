@@ -6,8 +6,9 @@ pub const TABSWITCHER_THEME: &str = r#"
   border-width: 0px 0px 1px 0px;
   border-color: #293346;
   padding: 6px;
+  alignment: left;
 }
-.tabbar-inner { gap: 4px; }
+.tabbar-inner { gap: 4px; alignment: left; }
 button.tab {
   background-color: transparent;
   color: #94A3B8;
@@ -20,6 +21,7 @@ button.tab {
   alignment: center;
   transition: background-color 120ms, color 120ms;
 }
+button.tab .tab-label { width: 1s; text-align: center; alignment: center; }
 button.tab:hover { background-color: #1C2738; color: #F8FAFC; }
 button.tab.active { background-color: #2C355A; color: #C7D2FE; }
 "#;

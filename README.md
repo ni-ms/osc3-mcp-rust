@@ -24,7 +24,8 @@ for coverage, test conventions, and release smoke checks.
 ## AI assist configuration
 
 The "AI ASSIST" and "AUDIO COPY" tabs support OpenRouter, Google AI Studio,
-and a local Ollama server. Open the **settings gear (⚙) in
+a local Ollama server, and three CLI-login providers (Claude Code, OpenCode,
+Antigravity). Open the **settings gear (⚙) in
 the top-right header** to set your API key and model — these are shared by both
 tabs. Settings are stored **outside** the host project, in a per-user config file:
 
@@ -49,6 +50,12 @@ to the path above and fill in your key. Format:
   "gemini_model": "gemini-3.8-flash",
   "ollama_url": "http://localhost:11434",
   "ollama_model": "llama3.1",
+  "claude_cli_path": "",
+  "claude_model": "",
+  "opencode_cli_path": "",
+  "opencode_model": "opencode-go/subq-savant-1.4-free",
+  "antigravity_cli_path": "",
+  "antigravity_model": "",
   "temperature": 0.7
 }
 ```
@@ -70,6 +77,22 @@ radio toggle:
   network needed. Install [Ollama](https://ollama.com), run `ollama serve`, and
   `ollama pull <model>`. `ollama_url` defaults to `http://localhost:11434`;
   `ollama_model` is the local model name (e.g. `llama3.1`).
+- **Claude Code** (`"provider": "claude_code"`) — reuses your existing
+  `claude` CLI login. `claude_cli_path` optionally overrides the binary
+  (empty resolves `claude` on `PATH` plus common install directories);
+  `claude_model` optionally picks a model.
+- **OpenCode** (`"provider": "open_code"`) — reuses your existing
+  `opencode` CLI login. `opencode_cli_path` optionally overrides the binary;
+  `opencode_model` is a `provider/model` slug (default
+  `opencode-go/subq-savant-1.4-free`).
+- **Antigravity** (`"provider": "antigravity"`) — reuses your existing `agy`
+  CLI login. `antigravity_cli_path` optionally overrides the binary;
+  `antigravity_model` optionally picks a model.
+
+The CLI-login providers never read or copy the CLIs' credential files: the
+plugin only spawns the already signed-in tool, so authentication stays inside
+each vendor's own CLI. Plugin hosts often launch with a minimal `PATH`, which is
+why the common install directories are searched too.
 
 For every provider the model must support **tool calling**; the Audio Copy "AI Match"
 additionally needs **audio input** (the OpenRouter default does both — most

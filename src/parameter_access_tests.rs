@@ -3,7 +3,9 @@
 
 use crate::SineParams;
 use crate::ai::preset::PresetData;
-use crate::parameter_access::{CATALOG, ParameterKind, ParameterValue, ParameterWrite};
+use crate::parameter_access::{
+    CATALOG, ParameterKind, ParameterMetadata, ParameterValue, ParameterWrite,
+};
 use nice_plug::params::internals::ParamPtr;
 use nice_plug::prelude::*;
 use serde_json::{Value, json};
@@ -11,7 +13,7 @@ use std::collections::HashSet;
 use vizia_plug::widgets::RawParamEvent;
 
 // This list deliberately does not consult the catalogue under test.
-const FIELD_IDS: [(&str, &str); 43] = [
+const FIELD_IDS: [(&str, &str); 63] = [
     ("waveform1", "osc1_waveform"),
     ("frequency1", "osc1_freq"),
     ("detune1", "osc1_detune"),
@@ -55,12 +57,33 @@ const FIELD_IDS: [(&str, &str); 43] = [
     ("filter_decay", "fenv_decay"),
     ("filter_sustain", "fenv_sustain"),
     ("filter_release", "fenv_release"),
+    ("fx_dist_on", "fx_dist_on"),
+    ("fx_dist_drive", "fx_dist_drive"),
+    ("fx_dist_mix", "fx_dist_mix"),
+    ("fx_fl_on", "fx_fl_on"),
+    ("fx_fl_rate", "fx_fl_rate"),
+    ("fx_fl_depth", "fx_fl_depth"),
+    ("fx_fl_fb", "fx_fl_fb"),
+    ("fx_fl_mix", "fx_fl_mix"),
+    ("fx_ch_on", "fx_ch_on"),
+    ("fx_ch_rate", "fx_ch_rate"),
+    ("fx_ch_depth", "fx_ch_depth"),
+    ("fx_ch_mix", "fx_ch_mix"),
+    ("fx_dly_on", "fx_dly_on"),
+    ("fx_dly_time", "fx_dly_time"),
+    ("fx_dly_fb", "fx_dly_fb"),
+    ("fx_dly_mix", "fx_dly_mix"),
+    ("fx_rev_on", "fx_rev_on"),
+    ("fx_rev_size", "fx_rev_size"),
+    ("fx_rev_damp", "fx_rev_damp"),
+    ("fx_rev_mix", "fx_rev_mix"),
 ];
 
 #[derive(Clone, Copy)]
 enum Kind {
     Float { exponent: f32, smoothing: Smoothing },
     Integer,
+    Bool,
     Enum,
 }
 
@@ -178,6 +201,46 @@ fn original_host_contracts() -> Vec<HostContract> {
             });
         }
     }
+    // The effects group: switches are booleans, controls are normalized 0..1
+    // except the LFO rates (Hz) and the delay time (ms).
+    let rate = Float {
+        exponent: 0.5,
+        smoothing: Linear(50.0),
+    };
+    expected.extend(
+        [
+            ("dist_on", 0.0, 1.0, 0.0, "", Bool),
+            ("dist_drive", 0.0, 1.0, 0.3, "", linear50),
+            ("dist_mix", 0.0, 1.0, 1.0, "", linear50),
+            ("fl_on", 0.0, 1.0, 0.0, "", Bool),
+            ("fl_rate", 0.05, 5.0, 0.5, " Hz", rate),
+            ("fl_depth", 0.0, 1.0, 0.5, "", linear50),
+            ("fl_fb", 0.0, 0.9, 0.5, "", linear50),
+            ("fl_mix", 0.0, 1.0, 0.5, "", linear50),
+            ("ch_on", 0.0, 1.0, 0.0, "", Bool),
+            ("ch_rate", 0.05, 5.0, 0.8, " Hz", rate),
+            ("ch_depth", 0.0, 1.0, 0.5, "", linear50),
+            ("ch_mix", 0.0, 1.0, 0.5, "", linear50),
+            ("dly_on", 0.0, 1.0, 0.0, "", Bool),
+            ("dly_time", 1.0, 2000.0, 350.0, " ms", rate),
+            ("dly_fb", 0.0, 0.95, 0.35, "", linear50),
+            ("dly_mix", 0.0, 1.0, 0.3, "", linear50),
+            ("rev_on", 0.0, 1.0, 0.0, "", Bool),
+            ("rev_size", 0.0, 1.0, 0.5, "", linear50),
+            ("rev_damp", 0.0, 1.0, 0.5, "", linear50),
+            ("rev_mix", 0.0, 1.0, 0.3, "", linear50),
+        ]
+        .into_iter()
+        .map(|(name, min, max, default, unit, kind)| HostContract {
+            id: format!("fx_{name}"),
+            group: "Effects".into(),
+            min,
+            max,
+            default,
+            unit,
+            kind,
+        }),
+    );
     expected
 }
 
@@ -189,12 +252,12 @@ fn close(actual: f32, expected: f32, context: &str) {
 }
 
 #[test]
-fn original_43_host_ranges_defaults_groups_units_and_smoothing_remain_compatible() {
+fn original_host_ranges_defaults_groups_units_and_smoothing_remain_compatible() {
     let params = SineParams::default();
     let host = params.param_map();
     let expected = original_host_contracts();
-    assert_eq!(host.len(), 43);
-    assert_eq!(expected.len(), 43);
+    assert_eq!(host.len(), 63);
+    assert_eq!(expected.len(), 63);
     for contract in expected {
         let (_, pointer, group) = host.iter().find(|(id, _, _)| *id == contract.id).unwrap();
         assert_eq!(*group, contract.group, "{} group", contract.id);
@@ -243,6 +306,9 @@ fn original_43_host_ranges_defaults_groups_units_and_smoothing_remain_compatible
                 }
                 (ParamPtr::EnumParam(_), Kind::Enum) => {
                     assert_eq!(pointer.step_count(), Some(3), "{} enum steps", contract.id);
+                }
+                (ParamPtr::BoolParam(_), Kind::Bool) => {
+                    assert_eq!(pointer.step_count(), Some(1), "{} bool steps", contract.id);
                 }
                 _ => panic!("{} parameter kind changed", contract.id),
             }
@@ -350,96 +416,123 @@ fn original_host_display_and_input_conversions_remain_compatible() {
     }
 }
 
+struct CatalogueContext<'a> {
+    params: &'a SineParams,
+    host: &'a [(String, ParamPtr, String)],
+    contracts: &'a [HostContract],
+    seen_pointers: &'a mut HashSet<String>,
+}
+
+fn check_numeric_metadata(field: &str, metadata: &ParameterMetadata, contract: &HostContract) {
+    let expected_kind = if matches!(contract.kind, Kind::Integer) {
+        ParameterKind::Integer
+    } else {
+        ParameterKind::Float
+    };
+    assert_eq!(metadata.kind, expected_kind, "{field} type");
+    close(metadata.min.unwrap() as f32, contract.min, field);
+    close(metadata.max.unwrap() as f32, contract.max, field);
+    close(
+        metadata.default.as_f64().unwrap() as f32,
+        contract.default,
+        field,
+    );
+    assert!(metadata.choices.is_empty(), "{field} numeric choices");
+    assert!(metadata.aliases.is_empty(), "{field} numeric aliases");
+}
+
+fn check_bool_metadata(field: &str, metadata: &ParameterMetadata, contract: &HostContract) {
+    assert_eq!(metadata.kind, ParameterKind::Bool, "{field} type");
+    assert_eq!(metadata.min, None, "{field} minimum");
+    assert_eq!(metadata.max, None, "{field} maximum");
+    assert_eq!(metadata.default, json!(contract.default != 0.0));
+    assert_eq!(metadata.choices, ["off", "on"], "{field} choices");
+    assert!(metadata.aliases.is_empty(), "{field} aliases");
+}
+
+fn check_enum_metadata(field: &str, metadata: &ParameterMetadata, contract: &HostContract) {
+    let (kind, choices, aliases): (_, &[&str], &[(&str, &str)]) = if field == "filter_mode" {
+        (
+            ParameterKind::FilterMode,
+            &["lowpass", "highpass", "bandpass", "notch"],
+            &[("lp", "lowpass"), ("hp", "highpass"), ("bp", "bandpass")],
+        )
+    } else {
+        (
+            ParameterKind::Waveform,
+            &["sine", "square", "triangle", "sawtooth"],
+            &[
+                ("sin", "sine"),
+                ("sqr", "square"),
+                ("tri", "triangle"),
+                ("saw", "sawtooth"),
+            ],
+        )
+    };
+    assert_eq!(metadata.kind, kind, "{field} enum type");
+    assert_eq!(metadata.choices, choices, "{field} enum choices");
+    assert_eq!(
+        metadata.default, choices[contract.default as usize],
+        "{field} enum default"
+    );
+    assert_eq!(metadata.aliases, aliases, "{field} enum aliases");
+}
+
+fn check_catalogue_entry(ctx: &mut CatalogueContext<'_>, field: &str, host_id: &str) {
+    let descriptor = CATALOG
+        .iter()
+        .find(|descriptor| descriptor.name == field)
+        .unwrap();
+    let (_, expected_pointer, _) = ctx.host.iter().find(|(id, _, _)| id == host_id).unwrap();
+    assert_eq!(descriptor.host_id, host_id, "{field} host ID");
+    let actual_pointer = descriptor.host_parameter(ctx.params).as_ptr();
+    assert_eq!(actual_pointer, *expected_pointer, "{field} pointer");
+    assert!(
+        ctx.seen_pointers.insert(format!("{actual_pointer:?}")),
+        "{field} duplicate pointer"
+    );
+    assert_eq!(descriptor.id.descriptor().name, field);
+    let contract = ctx
+        .contracts
+        .iter()
+        .find(|contract| contract.id == host_id)
+        .unwrap();
+    let metadata = descriptor.metadata(ctx.params);
+    match contract.kind {
+        Kind::Float { .. } | Kind::Integer => check_numeric_metadata(field, &metadata, contract),
+        Kind::Bool => check_bool_metadata(field, &metadata, contract),
+        Kind::Enum => check_enum_metadata(field, &metadata, contract),
+    }
+    assert!(
+        !descriptor.description.trim().is_empty(),
+        "{field} description"
+    );
+}
+
 #[test]
 fn catalogue_resolves_the_independent_original_names_ids_types_and_bounds() {
     let params = SineParams::default();
     let host = params.param_map();
     let contracts = original_host_contracts();
-    assert_eq!(CATALOG.len(), 43);
+    assert_eq!(CATALOG.len(), 63);
     let actual: HashSet<_> = CATALOG.iter().map(|descriptor| descriptor.name).collect();
     let expected: HashSet<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
     assert_eq!(actual, expected);
-    let mut pointers = HashSet::new();
+    let mut seen_pointers = HashSet::new();
+    let mut ctx = CatalogueContext {
+        params: &params,
+        host: &host,
+        contracts: &contracts,
+        seen_pointers: &mut seen_pointers,
+    };
     for (field, host_id) in FIELD_IDS {
-        let descriptor = CATALOG
-            .iter()
-            .find(|descriptor| descriptor.name == field)
-            .unwrap();
-        let (_, expected_pointer, _) = host.iter().find(|(id, _, _)| id == host_id).unwrap();
-        assert_eq!(descriptor.host_id, host_id, "{field} host ID");
-        let actual_pointer = descriptor.host_parameter(&params).as_ptr();
-        assert_eq!(actual_pointer, *expected_pointer, "{field} pointer");
-        assert!(
-            pointers.insert(format!("{actual_pointer:?}")),
-            "{field} duplicate pointer"
-        );
-        assert_eq!(descriptor.id.descriptor().name, field);
-        let contract = contracts
-            .iter()
-            .find(|contract| contract.id == host_id)
-            .unwrap();
-        let metadata = descriptor.metadata(&params);
-        match contract.kind {
-            Kind::Float { .. } | Kind::Integer => {
-                assert_eq!(
-                    metadata.kind,
-                    if matches!(contract.kind, Kind::Integer) {
-                        ParameterKind::Integer
-                    } else {
-                        ParameterKind::Float
-                    },
-                    "{field} type"
-                );
-                close(metadata.min.unwrap() as f32, contract.min, field);
-                close(metadata.max.unwrap() as f32, contract.max, field);
-                close(
-                    metadata.default.as_f64().unwrap() as f32,
-                    contract.default,
-                    field,
-                );
-                assert!(metadata.choices.is_empty(), "{field} numeric choices");
-                assert!(metadata.aliases.is_empty(), "{field} numeric aliases");
-            }
-            Kind::Enum => {
-                let (kind, choices) = if field == "filter_mode" {
-                    (
-                        ParameterKind::FilterMode,
-                        ["lowpass", "highpass", "bandpass", "notch"],
-                    )
-                } else {
-                    (
-                        ParameterKind::Waveform,
-                        ["sine", "square", "triangle", "sawtooth"],
-                    )
-                };
-                assert_eq!(metadata.kind, kind, "{field} enum type");
-                assert_eq!(metadata.choices, choices, "{field} enum choices");
-                assert_eq!(
-                    metadata.default, choices[contract.default as usize],
-                    "{field} enum default"
-                );
-                let expected_aliases: &[(&str, &str)] = if field == "filter_mode" {
-                    &[("lp", "lowpass"), ("hp", "highpass"), ("bp", "bandpass")]
-                } else {
-                    &[
-                        ("sin", "sine"),
-                        ("sqr", "square"),
-                        ("tri", "triangle"),
-                        ("saw", "sawtooth"),
-                    ]
-                };
-                assert_eq!(metadata.aliases, expected_aliases, "{field} enum aliases");
-            }
-        }
-        assert!(
-            !descriptor.description.trim().is_empty(),
-            "{field} description"
-        );
+        check_catalogue_entry(&mut ctx, field, host_id);
     }
 }
 
-// All 43 values differ from their original defaults, with different values in
-// each group so a mistaken cross-oscillator/envelope mapping cannot agree by chance.
+// All 63 values differ from their original defaults, with different values in
+// each group so a mistaken cross-oscillator/envelope/effects mapping cannot
+// agree by chance.
 const NONDEFAULT: &str = r#"{
     "name": "Parameter Adapter Contract", "schema_version": 2,
     "waveform1":"triangle", "frequency1":1234.5, "detune1":-21.25,
@@ -454,7 +547,12 @@ const NONDEFAULT: &str = r#"{
     "filter_mode":"highpass", "filter_cutoff":3210.0, "filter_resonance":0.47,
     "filter_drive":3.4, "filter_env_amount":-4.25,
     "attack":0.019, "decay":0.43, "sustain":0.61, "release":0.88,
-    "filter_attack":0.038, "filter_decay":0.94, "filter_sustain":0.36, "filter_release":2.31
+    "filter_attack":0.038, "filter_decay":0.94, "filter_sustain":0.36, "filter_release":2.31,
+    "fx_dist_on":true, "fx_dist_drive":0.71, "fx_dist_mix":0.83,
+    "fx_fl_on":true, "fx_fl_rate":1.25, "fx_fl_depth":0.66, "fx_fl_fb":0.72, "fx_fl_mix":0.58,
+    "fx_ch_on":true, "fx_ch_rate":2.4, "fx_ch_depth":0.44, "fx_ch_mix":0.37,
+    "fx_dly_on":true, "fx_dly_time":512.5, "fx_dly_fb":0.55, "fx_dly_mix":0.69,
+    "fx_rev_on":true, "fx_rev_size":0.81, "fx_rev_damp":0.23, "fx_rev_mix":0.47
 }"#;
 
 fn constructed_nondefault_params(values: &Value) -> SineParams {
@@ -531,6 +629,27 @@ fn constructed_nondefault_params(values: &Value) -> SineParams {
     params.filter_env.decay = float("filter_decay");
     params.filter_env.sustain = float("filter_sustain");
     params.filter_env.release = float("filter_release");
+    let boolean = |field: &str| BoolParam::new(field, values[field].as_bool().unwrap());
+    params.effects.dist_on = boolean("fx_dist_on");
+    params.effects.dist_drive = float("fx_dist_drive");
+    params.effects.dist_mix = float("fx_dist_mix");
+    params.effects.flanger_on = boolean("fx_fl_on");
+    params.effects.flanger_rate = float("fx_fl_rate");
+    params.effects.flanger_depth = float("fx_fl_depth");
+    params.effects.flanger_feedback = float("fx_fl_fb");
+    params.effects.flanger_mix = float("fx_fl_mix");
+    params.effects.chorus_on = boolean("fx_ch_on");
+    params.effects.chorus_rate = float("fx_ch_rate");
+    params.effects.chorus_depth = float("fx_ch_depth");
+    params.effects.chorus_mix = float("fx_ch_mix");
+    params.effects.delay_on = boolean("fx_dly_on");
+    params.effects.delay_time = float("fx_dly_time");
+    params.effects.delay_feedback = float("fx_dly_fb");
+    params.effects.delay_mix = float("fx_dly_mix");
+    params.effects.reverb_on = boolean("fx_rev_on");
+    params.effects.reverb_size = float("fx_rev_size");
+    params.effects.reverb_damp = float("fx_rev_damp");
+    params.effects.reverb_mix = float("fx_rev_mix");
     params
 }
 
@@ -555,7 +674,7 @@ fn every_nondefault_typed_read_write_capture_and_preset_adapter_agrees() {
     preset
         .apply(&default, &mut |event| batch.push(event))
         .unwrap();
-    assert_eq!(batch.len(), 43 * 3);
+    assert_eq!(batch.len(), 63 * 3);
     for (field, host_id) in FIELD_IDS {
         assert_ne!(
             values[field], default_capture[field],
@@ -644,36 +763,116 @@ fn all_historical_enum_aliases_keep_their_original_host_values() {
     }
 }
 
+fn check_typed_value_rejections(
+    params: &SineParams,
+    descriptor: &crate::parameter_access::ParameterDescriptor,
+) {
+    let metadata = descriptor.metadata(params);
+    let wrong = match metadata.kind {
+        ParameterKind::Float | ParameterKind::Integer => {
+            ParameterValue::Waveform(crate::Waveform::Sine)
+        }
+        ParameterKind::Bool | ParameterKind::Waveform | ParameterKind::FilterMode => {
+            ParameterValue::Float(0.5)
+        }
+    };
+    assert!(
+        ParameterWrite::from_value(params, descriptor.id, wrong).is_err(),
+        "{} wrong typed value",
+        descriptor.name,
+    );
+    if metadata.kind != ParameterKind::Float {
+        return;
+    }
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(
+            ParameterWrite::from_value(params, descriptor.id, ParameterValue::Float(invalid))
+                .is_err(),
+            "{} nonfinite typed value",
+            descriptor.name,
+        );
+    }
+}
+
 #[test]
 fn typed_values_reject_wrong_parameter_kinds_and_nonfinite_floats() {
     let params = SineParams::default();
     for descriptor in &CATALOG {
-        let wrong = match descriptor.metadata(&params).kind {
-            ParameterKind::Float | ParameterKind::Integer => {
-                ParameterValue::Waveform(crate::Waveform::Sine)
-            }
-            ParameterKind::Waveform | ParameterKind::FilterMode => ParameterValue::Float(0.5),
+        check_typed_value_rejections(&params, descriptor);
+    }
+}
+
+struct ExtremeWrite {
+    extreme: i32,
+    expected: f32,
+    raw: Value,
+}
+
+fn assert_extreme_gesture(
+    params: &SineParams,
+    field: &str,
+    expected_pointer: &ParamPtr,
+    case: &ExtremeWrite,
+) {
+    let ExtremeWrite {
+        extreme,
+        expected,
+        raw,
+    } = case;
+    let parsed = ParameterWrite::new(params, field, raw).unwrap();
+    let typed =
+        ParameterWrite::from_value(params, parsed.id(), ParameterValue::Int(*extreme)).unwrap();
+    for write in [parsed, typed] {
+        assert_eq!(write.normalized(), *expected, "{field}: {raw}");
+        let mut events = Vec::new();
+        write.emit(params, &mut |event| events.push(event)).unwrap();
+        let [
+            RawParamEvent::BeginSetParameter(begin),
+            RawParamEvent::SetParameterNormalized(set, normalized),
+            RawParamEvent::EndSetParameter(end),
+        ] = events.as_slice()
+        else {
+            panic!("{field} unbalanced extreme integer gesture");
         };
-        assert!(
-            ParameterWrite::from_value(&params, descriptor.id, wrong).is_err(),
-            "{} wrong typed value",
-            descriptor.name,
-        );
-        if descriptor.metadata(&params).kind == ParameterKind::Float {
-            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-                assert!(
-                    ParameterWrite::from_value(
-                        &params,
-                        descriptor.id,
-                        ParameterValue::Float(invalid)
-                    )
-                    .is_err(),
-                    "{} nonfinite typed value",
-                    descriptor.name,
-                );
-            }
+        assert_eq!(*begin, *expected_pointer, "{field} begin");
+        assert_eq!(*set, *expected_pointer, "{field} set");
+        assert_eq!(*end, *expected_pointer, "{field} end");
+        assert_eq!(*normalized, *expected, "{field}: {raw} emitted");
+    }
+}
+
+fn assert_extreme_bounds(params: &SineParams, field: &str, expected_pointer: &ParamPtr) {
+    for (extreme, expected) in [(i32::MIN, 0.0), (i32::MAX, 1.0)] {
+        for raw in [json!(extreme), json!(extreme.to_string())] {
+            assert_extreme_gesture(
+                params,
+                field,
+                expected_pointer,
+                &ExtremeWrite {
+                    extreme,
+                    expected,
+                    raw,
+                },
+            );
         }
     }
+}
+
+fn assert_rounded_writes(params: &SineParams, field: &str, rounded_positive_half: f32) {
+    let rounded = ParameterWrite::new(params, field, &json!(1.5)).unwrap();
+    close(rounded.normalized(), rounded_positive_half, field);
+    assert!(ParameterWrite::new(params, field, &json!("1.5")).is_err());
+    // Negative numeric ties remain away from zero; unison then clamps at 1.
+    let negative = ParameterWrite::new(params, field, &json!(-1.5)).unwrap();
+    close(
+        negative.normalized(),
+        if field.starts_with("octave") {
+            0.25
+        } else {
+            0.0
+        },
+        field,
+    );
 }
 
 #[test]
@@ -689,50 +888,11 @@ fn representable_integer_extremes_clamp_before_host_range_arithmetic() {
         ("unison_voices3", "osc3_unison_voices", 1.0 / 7.0),
     ] {
         let (_, expected_pointer, _) = host.iter().find(|(id, _, _)| id == host_id).unwrap();
-        for (extreme, expected) in [(i32::MIN, 0.0), (i32::MAX, 1.0)] {
-            // Both are valid, representable i32 input. Nice-plug's integer
-            // normalization subtracts the range minimum before clamping;
-            // forwarding these extremes directly used to overflow/wrap.
-            for raw in [json!(extreme), json!(extreme.to_string())] {
-                let parsed = ParameterWrite::new(&params, field, &raw).unwrap();
-                let typed =
-                    ParameterWrite::from_value(&params, parsed.id(), ParameterValue::Int(extreme))
-                        .unwrap();
-                for write in [parsed, typed] {
-                    assert_eq!(write.normalized(), expected, "{field}: {raw}");
-                    let mut events = Vec::new();
-                    write
-                        .emit(&params, &mut |event| events.push(event))
-                        .unwrap();
-                    let [
-                        RawParamEvent::BeginSetParameter(begin),
-                        RawParamEvent::SetParameterNormalized(set, normalized),
-                        RawParamEvent::EndSetParameter(end),
-                    ] = events.as_slice()
-                    else {
-                        panic!("{field} unbalanced extreme integer gesture");
-                    };
-                    assert_eq!(*begin, *expected_pointer, "{field} begin");
-                    assert_eq!(*set, *expected_pointer, "{field} set");
-                    assert_eq!(*end, *expected_pointer, "{field} end");
-                    assert_eq!(*normalized, expected, "{field}: {raw} emitted");
-                }
-            }
-        }
-        let rounded = ParameterWrite::new(&params, field, &json!(1.5)).unwrap();
-        close(rounded.normalized(), rounded_positive_half, field);
-        assert!(ParameterWrite::new(&params, field, &json!("1.5")).is_err());
-        // Negative numeric ties remain away from zero; unison then clamps at 1.
-        let negative = ParameterWrite::new(&params, field, &json!(-1.5)).unwrap();
-        close(
-            negative.normalized(),
-            if field.starts_with("octave") {
-                0.25
-            } else {
-                0.0
-            },
-            field,
-        );
+        // Both extremes are valid, representable i32 input. Nice-plug's integer
+        // normalization subtracts the range minimum before clamping;
+        // forwarding these extremes directly used to overflow/wrap.
+        assert_extreme_bounds(&params, field, expected_pointer);
+        assert_rounded_writes(&params, field, rounded_positive_half);
     }
 }
 

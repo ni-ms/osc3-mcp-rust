@@ -101,12 +101,16 @@ impl View for ParamKnob {
         let accent = cx.font_color();
         paint_knob(
             canvas,
-            cx.bounds(),
-            self.param_base.modulated_normalized_value(),
-            self.hovered,
-            cx.opacity(),
-            vg::Color::from_rgb(track.r(), track.g(), track.b()),
-            vg::Color::from_rgb(accent.r(), accent.g(), accent.b()),
+            &KnobPaint {
+                bounds: cx.bounds(),
+                value: self.param_base.modulated_normalized_value(),
+                hovered: self.hovered,
+                opacity: cx.opacity(),
+            },
+            &KnobColors {
+                track: vg::Color::from_rgb(track.r(), track.g(), track.b()),
+                accent: vg::Color::from_rgb(accent.r(), accent.g(), accent.b()),
+            },
         );
     }
 
@@ -181,15 +185,28 @@ impl View for ParamKnob {
     }
 }
 
-fn paint_knob(
-    canvas: &Canvas,
+/// Geometry and value state for one knob paint pass.
+struct KnobPaint {
     bounds: BoundingBox,
     value: f32,
     hovered: bool,
     opacity: f32,
+}
+
+/// Track and accent colors resolved from CSS.
+struct KnobColors {
     track: vg::Color,
     accent: vg::Color,
-) {
+}
+
+fn paint_knob(canvas: &Canvas, paint: &KnobPaint, colors: &KnobColors) {
+    let KnobPaint {
+        bounds,
+        value,
+        hovered,
+        opacity,
+    } = *paint;
+    let KnobColors { track, accent } = *colors;
     let size = bounds.w.min(bounds.h);
     if size <= 0.0 {
         return;

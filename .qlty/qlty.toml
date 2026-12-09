@@ -79,3 +79,10 @@ name = "trufflehog"
 
 [[plugin]]
 name = "zizmor"
+
+# "Unmaintained" advisories with no patched release, pulled in only by the
+# pinned vizia GUI revision (vizia_core). Revisit when vizia is bumped.
+[[triage]]
+match.rules = ["osv-scanner:RUSTSEC-2026-0543", "osv-scanner:RUSTSEC-2025-0057"]
+match.file_patterns = ["Cargo.lock"]
+set.ignored = true

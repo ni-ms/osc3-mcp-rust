@@ -16,21 +16,23 @@ fn tool_parameter_metadata_matches_saved_names_and_host_ranges() {
         .filter(|name| !["name", "schema_version"].contains(&name.as_str()))
         .map(String::as_str)
         .collect();
+    // The v2 fixture predates the effects parameters, so it covers the original
+    // fields while the advertised enum must also contain the fx_* controls.
     assert_eq!(expected_names.len(), 43);
     let schema = tool_schema();
     let function = &schema[1]["function"];
     let parameter_names = function["parameters"]["properties"]["parameter"]["enum"]
         .as_array()
         .unwrap();
-    assert_eq!(parameter_names.len(), 43);
+    assert_eq!(parameter_names.len(), 63);
     let advertised_names: BTreeSet<_> = parameter_names
         .iter()
         .map(|name| name.as_str().unwrap())
         .collect();
-    assert_eq!(advertised_names, expected_names);
+    assert!(expected_names.is_subset(&advertised_names));
 
     let description = function["description"].as_str().unwrap();
-    for name in expected_names {
+    for name in advertised_names {
         assert!(
             description
                 .lines()
@@ -47,6 +49,7 @@ fn tool_parameter_metadata_matches_saved_names_and_host_ranges() {
     assert!(description.contains(&gain_range));
     assert!(description.contains("waveform1 (sine|square|triangle|sawtooth)"));
     assert!(description.contains("filter_mode (lowpass|highpass|bandpass|notch)"));
+    assert!(description.contains("fx_rev_on (off|on)"));
     assert!(description.contains("aliases: sin=sine"));
     assert!(description.contains("hp=highpass"));
     assert_eq!(

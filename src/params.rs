@@ -287,6 +287,133 @@ impl Default for AdsrParams {
 }
 
 #[derive(Params)]
+pub struct EffectsParams {
+    #[id = "fx_dist_on"]
+    pub dist_on: BoolParam,
+    #[id = "fx_dist_drive"]
+    pub dist_drive: FloatParam,
+    #[id = "fx_dist_mix"]
+    pub dist_mix: FloatParam,
+
+    #[id = "fx_fl_on"]
+    pub flanger_on: BoolParam,
+    #[id = "fx_fl_rate"]
+    pub flanger_rate: FloatParam,
+    #[id = "fx_fl_depth"]
+    pub flanger_depth: FloatParam,
+    #[id = "fx_fl_fb"]
+    pub flanger_feedback: FloatParam,
+    #[id = "fx_fl_mix"]
+    pub flanger_mix: FloatParam,
+
+    #[id = "fx_ch_on"]
+    pub chorus_on: BoolParam,
+    #[id = "fx_ch_rate"]
+    pub chorus_rate: FloatParam,
+    #[id = "fx_ch_depth"]
+    pub chorus_depth: FloatParam,
+    #[id = "fx_ch_mix"]
+    pub chorus_mix: FloatParam,
+
+    #[id = "fx_dly_on"]
+    pub delay_on: BoolParam,
+    #[id = "fx_dly_time"]
+    pub delay_time: FloatParam,
+    #[id = "fx_dly_fb"]
+    pub delay_feedback: FloatParam,
+    #[id = "fx_dly_mix"]
+    pub delay_mix: FloatParam,
+
+    #[id = "fx_rev_on"]
+    pub reverb_on: BoolParam,
+    #[id = "fx_rev_size"]
+    pub reverb_size: FloatParam,
+    #[id = "fx_rev_damp"]
+    pub reverb_damp: FloatParam,
+    #[id = "fx_rev_mix"]
+    pub reverb_mix: FloatParam,
+}
+
+/// A normalized 0–1 effect control (mix, depth, drive, size, damping).
+fn fx_amount(name: &'static str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_smoother(SmoothingStyle::Linear(50.0))
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+}
+
+/// A feedback control clamped below unity so the delay line stays stable.
+fn fx_feedback(name: &'static str, default: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max })
+        .with_smoother(SmoothingStyle::Linear(50.0))
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+}
+
+/// An LFO rate in Hz.
+fn fx_rate(name: &'static str, default: f32) -> FloatParam {
+    FloatParam::new(
+        name,
+        default,
+        FloatRange::Skewed {
+            min: 0.05,
+            max: 5.0,
+            factor: FloatRange::skew_factor(-1.0),
+        },
+    )
+    .with_smoother(SmoothingStyle::Linear(50.0))
+    .with_unit(" Hz")
+    .with_value_to_string(formatters::v2s_f32_rounded(2))
+}
+
+/// The delay time in milliseconds, matching `MAX_DELAY_MS` in the DSP.
+fn fx_delay_time() -> FloatParam {
+    FloatParam::new(
+        "Delay Time",
+        350.0,
+        FloatRange::Skewed {
+            min: 1.0,
+            max: 2000.0,
+            factor: FloatRange::skew_factor(-1.0),
+        },
+    )
+    .with_smoother(SmoothingStyle::Linear(50.0))
+    .with_unit(" ms")
+    .with_value_to_string(formatters::v2s_f32_rounded(1))
+}
+
+impl Default for EffectsParams {
+    fn default() -> Self {
+        Self {
+            // Every effect starts bypassed so existing patches and audio are
+            // bit-identical with the dry synth.
+            dist_on: BoolParam::new("Distortion On", false),
+            dist_drive: fx_amount("Distortion Drive", 0.3),
+            dist_mix: fx_amount("Distortion Mix", 1.0),
+
+            flanger_on: BoolParam::new("Flanger On", false),
+            flanger_rate: fx_rate("Flanger Rate", 0.5),
+            flanger_depth: fx_amount("Flanger Depth", 0.5),
+            flanger_feedback: fx_feedback("Flanger Feedback", 0.5, 0.9),
+            flanger_mix: fx_amount("Flanger Mix", 0.5),
+
+            chorus_on: BoolParam::new("Chorus On", false),
+            chorus_rate: fx_rate("Chorus Rate", 0.8),
+            chorus_depth: fx_amount("Chorus Depth", 0.5),
+            chorus_mix: fx_amount("Chorus Mix", 0.5),
+
+            delay_on: BoolParam::new("Delay On", false),
+            delay_time: fx_delay_time(),
+            delay_feedback: fx_feedback("Delay Feedback", 0.35, 0.95),
+            delay_mix: fx_amount("Delay Mix", 0.3),
+
+            reverb_on: BoolParam::new("Reverb On", false),
+            reverb_size: fx_amount("Reverb Size", 0.5),
+            reverb_damp: fx_amount("Reverb Damping", 0.5),
+            reverb_mix: fx_amount("Reverb Mix", 0.3),
+        }
+    }
+}
+
+#[derive(Params)]
 pub struct SineParams {
     #[persist = "editor-state"]
     pub editor_state: Arc<ViziaState>,
@@ -309,6 +436,10 @@ pub struct SineParams {
     /// Its depth/direction is set by [`FilterParams::env_amount`].
     #[nested(id_prefix = "fenv", group = "Filter Envelope")]
     pub filter_env: AdsrParams,
+
+    /// Master effects applied after the voice mix. All effects default to off.
+    #[nested(group = "Effects")]
+    pub effects: EffectsParams,
 }
 
 impl Default for SineParams {
@@ -323,6 +454,7 @@ impl Default for SineParams {
             filter: FilterParams::default(),
             adsr: AdsrParams::default(),
             filter_env: AdsrParams::default(),
+            effects: EffectsParams::default(),
         }
     }
 }

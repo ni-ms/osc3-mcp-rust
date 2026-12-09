@@ -50,8 +50,32 @@ fn host_parameter_ids_are_unique_and_stable() {
         expected.insert(field.into());
         expected.insert(format!("fenv_{field}"));
     }
+    for field in [
+        "fx_dist_on",
+        "fx_dist_drive",
+        "fx_dist_mix",
+        "fx_fl_on",
+        "fx_fl_rate",
+        "fx_fl_depth",
+        "fx_fl_fb",
+        "fx_fl_mix",
+        "fx_ch_on",
+        "fx_ch_rate",
+        "fx_ch_depth",
+        "fx_ch_mix",
+        "fx_dly_on",
+        "fx_dly_time",
+        "fx_dly_fb",
+        "fx_dly_mix",
+        "fx_rev_on",
+        "fx_rev_size",
+        "fx_rev_damp",
+        "fx_rev_mix",
+    ] {
+        expected.insert(field.into());
+    }
     assert_eq!(actual, expected);
-    assert_eq!(params.param_map().len(), 43);
+    assert_eq!(params.param_map().len(), 63);
 }
 #[test]
 fn no_midi_produces_silence() {

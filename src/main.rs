@@ -62,18 +62,129 @@ impl OutputDevice for cpal::Device {
     }
 }
 
+/// CLI audio settings. `None` means "not requested, so fill it in".
+struct RequestedAudio {
+    device: Option<String>,
+    rate: Option<u32>,
+    buffer: Option<u32>,
+    backend: Option<String>,
+}
+
+/// A stereo output configuration that the host can actually open.
+struct AudioChoice {
+    device: String,
+    rate: u32,
+    buffer: u32,
+}
+
+fn parse_number(args: &[String], long: &str, short: &str) -> Result<Option<u32>, String> {
+    option(args, long, short)
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| format!("Invalid {long}: {value}"))
+        })
+        .transpose()
+}
+
+fn passthrough_requested(args: &[String], backend: Option<&str>) -> bool {
+    let help = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h"));
+    let special_backend = backend.is_some_and(|value| matches!(value, "dummy" | "jack"));
+    help || special_backend
+}
+
+fn choose_output<D: OutputDevice, I: IntoIterator<Item = D>>(
+    devices: I,
+    requested: &RequestedAudio,
+) -> Option<AudioChoice> {
+    devices
+        .into_iter()
+        .find_map(|device| device_choice(device, requested))
+}
+
+fn device_choice<D: OutputDevice>(device: D, requested: &RequestedAudio) -> Option<AudioChoice> {
+    let name = device.name()?;
+    if requested
+        .device
+        .as_deref()
+        .is_some_and(|wanted| wanted != name)
+    {
+        return None;
+    }
+    device
+        .configs()?
+        .find_map(|config| config_choice(&name, config, requested))
+}
+
+fn config_choice(
+    name: &str,
+    config: cpal::SupportedStreamConfigRange,
+    requested: &RequestedAudio,
+) -> Option<AudioChoice> {
+    // This Nice-plug revision requires a known fixed buffer range.
+    let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size() else {
+        return None;
+    };
+    let (rate, buffer) = compatible_settings(
+        config.channels(),
+        (config.min_sample_rate(), config.max_sample_rate()),
+        (min, max),
+        requested.rate,
+        requested.buffer,
+    )?;
+    Some(AudioChoice {
+        device: name.to_owned(),
+        rate,
+        buffer,
+    })
+}
+
+fn default_backend() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        Some("core-audio")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Some("wasapi")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Some("alsa")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+impl RequestedAudio {
+    fn apply(&self, args: &mut Vec<String>, choice: &AudioChoice) {
+        if self.device.is_none() {
+            args.extend(["--output-device".into(), choice.device.clone()]);
+        }
+        if self.rate.is_none() {
+            args.extend(["--sample-rate".into(), choice.rate.to_string()]);
+        }
+        if self.buffer.is_none() {
+            args.extend(["--period-size".into(), choice.buffer.to_string()]);
+        }
+        if self.backend.is_none()
+            && let Some(backend) = default_backend()
+        {
+            args.extend(["--backend".into(), backend.into()]);
+        }
+    }
+}
+
 fn configure_with<D: OutputDevice, I: IntoIterator<Item = D>>(
     args: &mut Vec<String>,
     devices: impl FnOnce(bool) -> Result<I, String>,
 ) -> Result<(), String> {
     let backend = option(args, "--backend", "-b").map(str::to_owned);
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
-        || backend
-            .as_deref()
-            .is_some_and(|value| matches!(value, "dummy" | "jack"))
-    {
+    if passthrough_requested(args, backend.as_deref()) {
         return Ok(());
     }
     let requested_device = option(args, "--output-device", "");
@@ -81,62 +192,21 @@ fn configure_with<D: OutputDevice, I: IntoIterator<Item = D>>(
     if requested_device == Some("") {
         return Ok(());
     }
-    let parse = |name, short| -> Result<Option<u32>, String> {
-        option(args, name, short)
-            .map(|value| {
-                value
-                    .parse()
-                    .map_err(|_| format!("Invalid {name}: {value}"))
-            })
-            .transpose()
+    let requested = RequestedAudio {
+        device: requested_device.map(str::to_owned),
+        rate: parse_number(args, "--sample-rate", "-r")?,
+        buffer: parse_number(args, "--period-size", "-p")?,
+        backend,
     };
-    let requested_rate = parse("--sample-rate", "-r")?;
-    let requested_buffer = parse("--period-size", "-p")?;
-    for device in devices(requested_device.is_none())? {
-        let Some(name) = device.name() else {
-            continue;
-        };
-        if requested_device.is_some_and(|requested| requested != name) {
-            continue;
-        }
-        let Some(configs) = device.configs() else {
-            continue;
-        };
-        for config in configs {
-            // This Nice-plug revision requires a known fixed buffer range.
-            let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size() else {
-                continue;
-            };
-            if let Some((rate, buffer)) = compatible_settings(
-                config.channels(),
-                (config.min_sample_rate(), config.max_sample_rate()),
-                (min, max),
-                requested_rate,
-                requested_buffer,
-            ) {
-                eprintln!("Audio output: {name}, {rate} Hz, {buffer} samples");
-                if requested_device.is_none() {
-                    args.extend(["--output-device".into(), name]);
-                }
-                if requested_rate.is_none() {
-                    args.extend(["--sample-rate".into(), rate.to_string()]);
-                }
-                if requested_buffer.is_none() {
-                    args.extend(["--period-size".into(), buffer.to_string()]);
-                }
-                if backend.is_none() {
-                    #[cfg(target_os = "macos")]
-                    args.extend(["--backend".into(), "core-audio".into()]);
-                    #[cfg(target_os = "windows")]
-                    args.extend(["--backend".into(), "wasapi".into()]);
-                    #[cfg(target_os = "linux")]
-                    args.extend(["--backend".into(), "alsa".into()]);
-                }
-                return Ok(());
-            }
-        }
-    }
-    Err("No compatible stereo audio output found. Check the output device or use --output-device to select one.".into())
+    let choice = choose_output(devices(requested.device.is_none())?, &requested).ok_or_else(|| {
+        "No compatible stereo audio output found. Check the output device or use --output-device to select one.".to_string()
+    })?;
+    eprintln!(
+        "Audio output: {}, {} Hz, {} samples",
+        choice.device, choice.rate, choice.buffer
+    );
+    requested.apply(args, &choice);
+    Ok(())
 }
 
 fn main() {

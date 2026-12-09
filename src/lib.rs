@@ -17,7 +17,7 @@ pub use ui::PeakMeter;
 
 use audio_copy::PreviewPlayer;
 use audio_copy::playback::PreviewPlayback;
-use dsp::{FrameParams, Voice};
+use dsp::{EffectsChain, FrameParams, FxFrame, Voice};
 
 /// Number of polyphonic voices in the pool.
 const NUM_VOICES: usize = 16;
@@ -40,6 +40,8 @@ pub struct SineSynth {
     preview: Arc<PreviewPlayer>,
     /// Playback and cursor are exclusively owned by the audio callback.
     preview_playback: PreviewPlayback,
+    /// Master effects applied to the summed voice signal before the limiter.
+    effects: EffectsChain,
     audition_note: Arc<ui::keyboard::AuditionNote>,
     audition_voice: Voice,
     audition_active_note: u8,
@@ -62,6 +64,7 @@ impl Default for SineSynth {
             peak_meter: Arc::new(PeakMeter::new()),
             preview,
             preview_playback,
+            effects: EffectsChain::new(sample_rate),
             audition_note: Arc::new(ui::keyboard::AuditionNote::new()),
             audition_voice: Voice::new(sample_rate),
             audition_active_note: ui::keyboard::NOTE_OFF,
@@ -152,7 +155,6 @@ impl Plugin for SineSynth {
             self.editor_sample_rate.clone(),
             self.preview.clone(),
             self.audition_note.clone(),
-            self.params.editor_state.clone(),
         )
     }
 
@@ -169,6 +171,7 @@ impl Plugin for SineSynth {
         for voice in &mut self.voices {
             voice.set_sample_rate(self.sample_rate);
         }
+        self.effects.set_sample_rate(self.sample_rate);
         true
     }
 
@@ -179,6 +182,7 @@ impl Plugin for SineSynth {
         for voice in &mut self.voices {
             voice.reset();
         }
+        self.effects.reset();
     }
 
     fn process(
@@ -222,6 +226,10 @@ impl Plugin for SineSynth {
             if self.audition_voice.is_active() {
                 sample += self.audition_voice.render(&frame, self.sample_rate);
             }
+            // Effects run on the summed mono signal before the output limiter.
+            // `FxFrame::next` advances every effects smoother exactly once.
+            let fx_frame = FxFrame::next(&self.params.effects);
+            sample = self.effects.process(sample, &fx_frame);
             sample = sample.tanh() * 0.5;
             block_peak = block_peak.max(sample.abs());
 

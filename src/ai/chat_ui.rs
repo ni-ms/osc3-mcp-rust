@@ -16,11 +16,11 @@ use vizia_plug::vizia::prelude::*;
 pub const CHAT_STYLES: &str = r#"
     .chat-root {
         padding: 12px;
-        gap: 8px;
+        gap: 10px;
         background-color: #eeeafa;
     }
     .chat-header {
-        height: 24px;
+        height: 26px;
         gap: 8px;
         alignment: center;
     }
@@ -29,10 +29,11 @@ pub const CHAT_STYLES: &str = r#"
         font-size: 12px;
         font-weight: 700;
         width: 1s;
+        alignment: left;
     }
     .chat-iconbtn {
         width: 28px;
-        height: 24px;
+        height: 26px;
         background-color: #e1dcf4;
         border: 1px solid #b6accf;
         corner-radius: 4px;
@@ -62,9 +63,10 @@ pub const CHAT_STYLES: &str = r#"
     .chat-status {
         color: #514664;
         font-size: 10px;
-        height: 12px;
+        height: 14px;
+        alignment: left;
     }
-    .chat-inputrow { height: 28px; gap: 6px; }
+    .chat-inputrow { height: 28px; gap: 8px; }
     .chat-input {
         background-color: #faf8ff;
         border: 1px solid #b6accf;
@@ -157,95 +159,12 @@ impl Model for ChatState {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|ev: &ChatEvent, _meta| match ev {
             ChatEvent::EditInput(s) => self.input = s.clone(),
-            ChatEvent::Stop => {
-                self.jobs.cancel();
-                self.sending = false;
-                self.status.clear();
-                self.messages.push(ChatMessage {
-                    role: Role::Tool,
-                    text: "⏹ Stopped.".into(),
-                });
-            }
-            ChatEvent::Clear => {
-                self.jobs.cancel();
-                self.sending = false;
-                self.status.clear();
-                self.messages = vec![greeting()];
-            }
-            ChatEvent::Command(request) => {
-                if self.jobs.accepts(&request.ticket) {
-                    request.handle_ui(cx, &self.params);
-                } else {
-                    request.reject();
-                }
-            }
-            ChatEvent::Receive(ticket, text) => {
-                if !self.jobs.finish(ticket) {
-                    return;
-                }
-                self.sending = false;
-                self.status.clear();
-                self.messages.push(ChatMessage {
-                    role: Role::Assistant,
-                    text: text.clone(),
-                });
-            }
-            ChatEvent::ToolLog(ticket, text) => {
-                if self.jobs.accepts(ticket) {
-                    self.messages.push(ChatMessage {
-                        role: Role::Tool,
-                        text: text.clone(),
-                    });
-                }
-            }
-            ChatEvent::Send => {
-                let text = self.input.trim().to_string();
-                if text.is_empty() || self.sending {
-                    return;
-                }
-                let cfg = (self.services.load_config)();
-                if let Some(err) = cfg.readiness_error() {
-                    self.messages.push(ChatMessage {
-                        role: Role::Assistant,
-                        text: err,
-                    });
-                    return;
-                }
-                let Some(rt) = self.services.runtime.clone() else {
-                    self.status = "Async runtime unavailable.".into();
-                    return;
-                };
-                let Some(permit) = self.services.network_workers.try_acquire() else {
-                    self.status = "AI workers are busy. Try again after a request finishes.".into();
-                    return;
-                };
-                self.input.clear();
-                self.messages.push(ChatMessage {
-                    role: Role::User,
-                    text,
-                });
-                self.sending = true;
-                self.status = "Thinking…".into();
-                let ticket = self.jobs.start(None);
-                let params = self.params.clone();
-                let services = self.services.clone();
-                let convo = self
-                    .messages
-                    .iter()
-                    .map(|m| (m.role, m.text.clone()))
-                    .collect();
-                cx.spawn(move |proxy| {
-                    let _permit = permit;
-                    rt.block_on(super::llm::run_conversation(
-                        proxy,
-                        &params,
-                        &cfg,
-                        convo,
-                        ticket,
-                        &services.client,
-                    ));
-                });
-            }
+            ChatEvent::Stop => self.on_stop(),
+            ChatEvent::Clear => self.on_clear(),
+            ChatEvent::Command(request) => self.on_command(cx, request),
+            ChatEvent::Receive(ticket, text) => self.on_receive(ticket, text),
+            ChatEvent::ToolLog(ticket, text) => self.on_tool_log(ticket, text),
+            ChatEvent::Send => self.on_send(cx),
         });
     }
 }
@@ -261,6 +180,95 @@ impl ChatState {
             services,
             jobs: JobOwner::default(),
         }
+    }
+
+    fn push_message(&mut self, role: Role, text: impl Into<String>) {
+        self.messages.push(ChatMessage {
+            role,
+            text: text.into(),
+        });
+    }
+
+    fn on_stop(&mut self) {
+        self.jobs.cancel();
+        self.sending = false;
+        self.status.clear();
+        self.push_message(Role::Tool, "⏹ Stopped.");
+    }
+
+    fn on_clear(&mut self) {
+        self.jobs.cancel();
+        self.sending = false;
+        self.status.clear();
+        self.messages = vec![greeting()];
+    }
+
+    fn on_command(&mut self, cx: &mut EventContext, request: &super::tools::CommandRequest) {
+        if self.jobs.accepts(&request.ticket) {
+            request.handle_ui(cx, &self.params);
+        } else {
+            request.reject();
+        }
+    }
+
+    fn on_receive(&mut self, ticket: &JobTicket, text: &str) {
+        if !self.jobs.finish(ticket) {
+            return;
+        }
+        self.sending = false;
+        self.status.clear();
+        self.push_message(Role::Assistant, text);
+    }
+
+    fn on_tool_log(&mut self, ticket: &JobTicket, text: &str) {
+        if self.jobs.accepts(ticket) {
+            self.push_message(Role::Tool, text);
+        }
+    }
+
+    fn on_send(&mut self, cx: &mut EventContext) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() || self.sending {
+            return;
+        }
+        let cfg = (self.services.load_config)();
+        if let Some(err) = cfg.readiness_error() {
+            self.push_message(Role::Assistant, err);
+            return;
+        }
+        let Some(rt) = self.services.runtime.clone() else {
+            self.status = "Async runtime unavailable.".into();
+            return;
+        };
+        let Some(permit) = self.services.network_workers.try_acquire() else {
+            self.status = "AI workers are busy. Try again after a request finishes.".into();
+            return;
+        };
+        self.input.clear();
+        self.push_message(Role::User, text);
+        self.sending = true;
+        self.status = "Thinking…".into();
+        let ticket = self.jobs.start(None);
+        let params = self.params.clone();
+        let services = self.services.clone();
+        let convo = self
+            .messages
+            .iter()
+            .map(|m| (m.role, m.text.clone()))
+            .collect();
+        cx.spawn(move |proxy| {
+            let _permit = permit;
+            rt.block_on(super::llm::run_conversation(
+                super::llm::ConversationContext {
+                    proxy,
+                    params: &params,
+                    cfg: &cfg,
+                    ticket,
+                    client: &services.client,
+                },
+                convo,
+            ));
+        });
     }
 }
 

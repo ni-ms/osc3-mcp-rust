@@ -37,7 +37,7 @@ fn every_preset_parameter_resolves_to_one_distinct_host_gesture() {
             pointers.insert(format!("{ptr:?}"));
         }
     }
-    assert_eq!(pointers.len(), 43);
+    assert_eq!(pointers.len(), crate::parameter_access::CATALOG.len());
 }
 #[test]
 fn frequency_writes_parse_numeric_strings_and_clamp_to_host_limits() {
@@ -98,7 +98,7 @@ fn preset_apply_matches_individual_bridge_writes() {
     preset.filter_env_amount = -3.0;
     let mut all = vec![];
     preset.apply(&p, &mut |e| all.push(e)).unwrap();
-    assert_eq!(all.len(), 43 * 3);
+    assert_eq!(all.len(), crate::parameter_access::CATALOG.len() * 3);
     for events in all.chunks(3) {
         normalized(events);
     }
