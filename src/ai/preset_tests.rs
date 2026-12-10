@@ -444,3 +444,173 @@ fn preset_reader_limits_growing_input_and_accepts_exact_boundary() {
     let data: PresetData = serde_json::from_str(&text).unwrap();
     data.writes(&SineParams::default()).unwrap();
 }
+
+#[test]
+fn legacy_preset_without_metadata_loads_with_defaults() {
+    let data: PresetData =
+        serde_json::from_str(include_str!("../../tests/fixtures/preset-v1-bass.json")).unwrap();
+    assert!(data.tags.is_empty());
+    assert_eq!(data.category, "");
+    assert!(!data.favorite);
+    assert_eq!(data.provenance, PresetProvenance::User);
+}
+
+#[test]
+fn metadata_round_trips_through_save_and_load() {
+    let dir = TempDir::new();
+    let mut data = PresetData::capture(&SineParams::default());
+    data.name = "Meta".into();
+    data.tags = vec!["bass".into(), "dark".into()];
+    data.category = "Bass".into();
+    data.favorite = true;
+    data.provenance = PresetProvenance::AiGenerated;
+    save_snapshot_in(&dir.0, &data).unwrap();
+
+    let loaded = load_in(&dir.0, "Meta").unwrap();
+    assert_eq!(loaded.tags, vec!["bass", "dark"]);
+    assert_eq!(loaded.category, "Bass");
+    assert!(loaded.favorite);
+    assert_eq!(loaded.provenance, PresetProvenance::AiGenerated);
+
+    let entries = list_entries_in(&dir.0);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "Meta");
+    assert_eq!(entries[0].tags, vec!["bass", "dark"]);
+    assert_eq!(entries[0].category, "Bass");
+    assert!(entries[0].favorite);
+    assert_eq!(entries[0].provenance, PresetProvenance::AiGenerated);
+}
+
+#[test]
+fn browser_entries_merge_factory_and_user_and_filter() {
+    let dir = TempDir::new();
+    let mut data = PresetData::capture(&SineParams::default());
+    data.name = "My Bass".into();
+    data.tags = vec!["bass".into()];
+    data.category = "Bass".into();
+    data.provenance = PresetProvenance::User;
+    save_snapshot_in(&dir.0, &data).unwrap();
+
+    let entries = list_browser_entries_in(&dir.0);
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.name == "My Bass" && e.provenance == PresetProvenance::User)
+    );
+    assert!(entries.iter().any(|e| e.is_factory()));
+
+    let bass: Vec<_> = entries
+        .iter()
+        .filter(|e| e.matches_query("bass"))
+        .cloned()
+        .collect();
+    assert!(bass.iter().any(|e| e.name == "My Bass"));
+    assert!(bass.iter().all(|e| e.matches_query("BASS")));
+
+    let factory_only: Vec<_> = entries.iter().filter(|e| e.is_factory()).cloned().collect();
+    assert!(!factory_only.is_empty());
+    assert!(factory_only.iter().all(|e| e.path.is_none()));
+}
+
+#[test]
+fn user_favorite_toggle_persists_in_file() {
+    let dir = TempDir::new();
+    let mut data = PresetData::capture(&SineParams::default());
+    data.name = "FavMe".into();
+    save_snapshot_in(&dir.0, &data).unwrap();
+
+    let entry = list_entries_in(&dir.0).pop().unwrap();
+    assert!(!entry.favorite);
+    set_favorite_in(&dir.0, &entry, true).unwrap();
+    let updated = list_entries_in(&dir.0).pop().unwrap();
+    assert!(updated.favorite);
+
+    set_favorite_in(&dir.0, &updated, false).unwrap();
+    let updated2 = list_entries_in(&dir.0).pop().unwrap();
+    assert!(!updated2.favorite);
+}
+
+#[test]
+fn factory_favorite_toggle_persists_in_store() {
+    let dir = TempDir::new();
+    let factory = factory_entries();
+    assert!(!factory.is_empty());
+    let (entry, _) = factory[0].clone();
+    assert!(entry.is_factory());
+
+    set_favorite_in(&dir.0, &entry, true).unwrap();
+    let entries = list_browser_entries_in(&dir.0);
+    let fav = entries.iter().find(|e| e.name == entry.name).unwrap();
+    assert!(fav.favorite);
+
+    set_favorite_in(&dir.0, &entry, false).unwrap();
+    let entries = list_browser_entries_in(&dir.0);
+    let fav = entries.iter().find(|e| e.name == entry.name).unwrap();
+    assert!(!fav.favorite);
+}
+
+#[test]
+fn factory_presets_load_and_validate() {
+    let dir = TempDir::new();
+    let factory = factory_entries();
+    assert!(factory.len() >= 3);
+    for (entry, data) in &factory {
+        assert_eq!(entry.provenance, PresetProvenance::Factory);
+        assert!(entry.path.is_none());
+        data.writes(&SineParams::default()).unwrap();
+        let loaded = load_entry(entry, &dir.0).unwrap();
+        loaded.writes(&SineParams::default()).unwrap();
+        assert_eq!(loaded.name, data.name);
+    }
+}
+
+#[test]
+fn save_with_meta_preserves_existing_favorite() {
+    let dir = TempDir::new();
+    let params = SineParams::default();
+    save_with_meta_in(
+        &dir.0,
+        &params,
+        "KeepFav",
+        vec!["pad".into()],
+        "Pad".into(),
+        PresetProvenance::User,
+    )
+    .unwrap();
+    let entry = list_entries_in(&dir.0).pop().unwrap();
+    set_favorite_in(&dir.0, &entry, true).unwrap();
+
+    // Save again (overwrite) - favorite should be preserved.
+    save_with_meta_in(
+        &dir.0,
+        &params,
+        "KeepFav",
+        vec!["pad".into(), "warm".into()],
+        "Pad".into(),
+        PresetProvenance::AiGenerated,
+    )
+    .unwrap();
+    let loaded = load_in(&dir.0, "KeepFav").unwrap();
+    assert!(loaded.favorite);
+    assert_eq!(loaded.tags, vec!["pad", "warm"]);
+    assert_eq!(loaded.provenance, PresetProvenance::AiGenerated);
+}
+
+#[test]
+fn preset_entry_matches_query_across_fields() {
+    let entry = PresetEntry {
+        name: "Warm Pad".into(),
+        tags: vec!["ambient".into(), "slow".into()],
+        category: "Pad".into(),
+        favorite: false,
+        provenance: PresetProvenance::User,
+        path: None,
+        id: "Warm Pad".into(),
+    };
+    assert!(entry.matches_query("warm"));
+    assert!(entry.matches_query("ambient"));
+    assert!(entry.matches_query("pad"));
+    assert!(entry.matches_query("  PAD  "));
+    assert!(!entry.matches_query("bass"));
+    assert!(entry.matches_query(""));
+}

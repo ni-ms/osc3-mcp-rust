@@ -24,8 +24,8 @@
 
 .app-title { color: #241747; font-size: 25px; font-weight: 800; width: auto; }
 .header .tabbar {
-    /* Four equal 86px tabs + 3 gaps + 2x4px padding. */
-    width: 364px;
+    /* Five equal 86px tabs + 4 gaps + 2x4px padding. */
+    width: 454px;
     background-color: rgba(250,248,255,0.65);
     border: 1px solid white;
     corner-radius: 16px;
@@ -69,3 +69,54 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
 .glass-card label.fx-toggle.on { background-color: #6d4fc4; color: #ffffff; }
 .glass-card label.fx-toggle:hover { background-color: #c9bff0; }
 .glass-card label.fx-toggle.on:hover { background-color: #7d5fd4; }
+
+/* Preset browser */
+.browser-root { padding: 12px; }
+.browser-search {
+    background-color: rgba(255,255,255,0.72);
+    border: 1px solid #ffffff;
+    corner-radius: 8px;
+    padding-left: 10px;
+    padding-right: 10px;
+    height: 28px;
+    color: #25204e;
+    font-size: 11px;
+}
+.browser-btn {
+    background-color: #eae6fc;
+    border: 1px solid #ffffff;
+    corner-radius: 8px;
+    padding-left: 10px;
+    padding-right: 10px;
+    height: 28px;
+}
+.browser-btn label { color: #332653; font-size: 11px; }
+.browser-btn:hover { background-color: #d4cafa; }
+.browser-list {
+    background-color: rgba(255,255,255,0.35);
+    border: 1px solid rgba(255,255,255,0.8);
+    corner-radius: 10px;
+    min-height: 180px;
+}
+.browser-row-wrap {
+    background-color: rgba(250,248,255,0.55);
+    border: 1px solid rgba(255,255,255,0.7);
+    corner-radius: 8px;
+    padding-left: 4px;
+    padding-right: 8px;
+}
+.browser-row-wrap:hover { background-color: rgba(223,216,250,0.75); }
+.browser-row { background-color: transparent; border-width: 0px; height: 28px; }
+.browser-row label { color: #25204e; font-size: 11px; }
+.browser-name { font-weight: 700; color: #20144c; }
+.browser-meta, .browser-tags, .browser-prov { color: #554768; font-size: 10px; }
+.browser-prov {
+    background-color: rgba(210, 202, 245, 0.8);
+    corner-radius: 6px;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+.browser-fav-btn { background-color: transparent; border-width: 0px; }
+.browser-fav { color: #8a6a1f; font-size: 14px; }
+.browser-empty { color: #554768; font-size: 11px; padding: 10px; }
+.browser-status { color: #554768; font-size: 10px; height: 16px; }

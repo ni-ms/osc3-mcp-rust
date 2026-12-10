@@ -327,7 +327,14 @@ fn original_flat_fields_remain_complete_and_distinct() {
         .map(String::as_str)
         .collect();
     let mut expected: HashSet<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
-    expected.extend(["name", "schema_version"]);
+    expected.extend([
+        "name",
+        "schema_version",
+        "tags",
+        "category",
+        "favorite",
+        "provenance",
+    ]);
     assert_eq!(actual, expected);
     assert_eq!(serialized["schema_version"], 2);
     assert_eq!(serialized["name"], "");

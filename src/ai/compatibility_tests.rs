@@ -107,7 +107,14 @@ fn nondefault_v2_fixture_preserves_flat_names_and_host_gestures() {
     let mut expected: Vec<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
     // Effects were added later; historical presets gain them at their defaults.
     expected.extend(effect_names());
-    expected.extend(["name", "schema_version"]);
+    expected.extend([
+        "name",
+        "schema_version",
+        "tags",
+        "category",
+        "favorite",
+        "provenance",
+    ]);
     expected.sort_unstable();
     assert_eq!(names, expected);
     assert_gesture_fixture("pluck", &preset);
