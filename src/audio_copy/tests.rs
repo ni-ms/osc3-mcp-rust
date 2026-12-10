@@ -263,3 +263,35 @@ fn decoder_rejects_nonfinite_ieee_float_samples() {
     let error = load_clip(&path).err().unwrap();
     assert!(error.contains("nonfinite"), "{error}");
 }
+
+#[test]
+fn local_match_uses_only_trimmed_samples() {
+    use super::waveform::{TrimRange, trimmed_samples};
+
+    let sr = 16000u32;
+    let mut samples = tone(100.0, sr, 8000);
+    samples.extend(tone(2000.0, sr, 8000));
+    let base = PresetData::capture(&SineParams::default());
+
+    let low = Stem {
+        label: "low".into(),
+        samples: Arc::new(trimmed_samples(&samples, TrimRange { start: 0, end: 8000 }).to_vec()),
+        sample_rate: sr,
+        kind: StemKind::Harmonic,
+    };
+    let high = Stem {
+        label: "high".into(),
+        samples: Arc::new(trimmed_samples(&samples, TrimRange { start: 8000, end: 16000 }).to_vec()),
+        sample_rate: sr,
+        kind: StemKind::Harmonic,
+    };
+
+    let p_low = analyze::match_local_snapshot(&low, base.clone(), &|| false).unwrap();
+    let p_high = analyze::match_local_snapshot(&high, base, &|| false).unwrap();
+    assert!(
+        p_high.filter_cutoff > p_low.filter_cutoff * 1.5,
+        "high trim should yield brighter cutoff: low={} high={}",
+        p_low.filter_cutoff,
+        p_high.filter_cutoff
+    );
+}

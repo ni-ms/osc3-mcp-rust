@@ -17,6 +17,7 @@ pub mod decode;
 pub mod playback;
 pub mod separate;
 pub mod ui;
+pub mod waveform;
 
 pub use playback::PreviewPlayer;
 pub use ui::{AUDIO_COPY_STYLES, audio_copy_panel};

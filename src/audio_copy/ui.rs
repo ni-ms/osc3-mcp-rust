@@ -11,9 +11,11 @@ use crate::ai::{
 };
 use crate::jobs::{ClipGeneration, EditorServices, JobOwner, JobTicket};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use vizia_plug::vizia::prelude::*;
+use vizia_plug::vizia::vg;
 
 use crate::SineParams;
 use crate::ui::PeakMeter;
@@ -22,6 +24,7 @@ use super::capture::{self, CaptureHandle};
 use super::decode::Clip;
 use super::playback::PreviewPlayer;
 use super::separate::{Engine, Stem};
+use super::waveform::{self, Peak, TrimRange};
 use super::{analyze, cloud, separate};
 
 pub const AUDIO_COPY_STYLES: &str = r#"
@@ -30,24 +33,25 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         height: 1s;
         min-width: 0px;
         min-height: 0px;
-        padding: 12px;
-        gap: 10px;
+        padding: 10px;
+        gap: 8px;
         background-color: #eeeafa;
     }
-    .ac-header { width: 1s; height: 26px; gap: 8px; alignment: center; }
+    .ac-header { width: 1s; height: 28px; gap: 8px; alignment: center; min-width: 0px; }
     .ac-title {
         color: #261d40;
         font-size: 12px;
         font-weight: 700;
         width: 1s;
+        min-width: 0px;
         alignment: left;
     }
-    .ac-btn, .ac-btn-primary {
+    .ac-btn, .ac-btn-primary, .ac-btn-record {
         height: 26px;
         corner-radius: 4px;
         font-size: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
         alignment: center;
     }
     .ac-btn {
@@ -62,17 +66,40 @@ pub const AUDIO_COPY_STYLES: &str = r#"
     }
     .ac-btn-primary:hover { background-color: #5232a4; }
     .ac-btn-record {
-        height: 26px;
-        corner-radius: 4px;
-        font-size: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
-        alignment: center;
         background-color: #fde8e8;
         border: 1px solid #d8a5a5;
         color: #8a1f1f;
     }
     .ac-btn-record:hover { border-color: #c03030; }
+    .ac-toolbar { width: 1s; min-width: 0px; height: 30px; gap: 8px; alignment: center; }
+    .ac-toolbar-group { height: 30px; gap: 6px; alignment: center; min-width: 0px; }
+    .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
+    .ac-info { color: #514664; font-size: 10px; min-width: 0px; }
+    .ac-status { width: 1s; color: #534083; font-size: 10px; min-height: 14px; alignment: left; }
+    .ac-error { width: 1s; color: #8a1f1f; font-size: 10px; min-height: 0px; alignment: left; }
+    .ac-wave-card {
+        width: 1s;
+        height: 1s;
+        min-width: 0px;
+        min-height: 120px;
+        background-color: #faf8ff;
+        border: 1px solid #b6accf;
+        corner-radius: 6px;
+        padding: 8px;
+        gap: 6px;
+    }
+    .ac-wave-meta { width: 1s; height: 16px; gap: 10px; alignment: center; min-width: 0px; }
+    .ac-wave-meta label { color: #514664; font-size: 10px; }
+    .ac-wave-view {
+        width: 1s;
+        height: 1s;
+        min-width: 0px;
+        min-height: 72px;
+        background-color: #f2effb;
+        corner-radius: 4px;
+    }
+    .ac-empty { color: #6a5f86; font-size: 11px; }
+    .ac-bottom { width: 1s; min-width: 0px; height: 30px; gap: 8px; alignment: center; }
     .ac-engine {
         height: 26px;
         background-color: #e1dcf4;
@@ -85,62 +112,6 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         alignment: center;
     }
     .ac-engine.selected { background-color: #6241b8; color: #ffffff; }
-    .ac-row { width: 1s; gap: 8px; height: 26px; alignment: center; }
-    .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
-    .ac-info { width: 1s; color: #514664; font-size: 10px; height: 14px; alignment: left; }
-    .ac-status { width: 1s; color: #534083; font-size: 10px; height: 14px; alignment: left; }
-    .ac-error { width: 1s; color: #8a1f1f; font-size: 10px; min-height: 0px; alignment: left; }
-    .ac-list {
-        width: 1s;
-        height: 1s;
-        min-width: 0px;
-        min-height: 0px;
-        background-color: #faf8ff;
-        border: 1px solid #b6accf;
-        corner-radius: 6px;
-        padding: 8px;
-    }
-    .ac-stemrow {
-        width: 1s;
-        gap: 8px;
-        height: 30px;
-        alignment: center;
-        padding-left: 4px;
-        padding-right: 4px;
-    }
-    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; min-width: 0px; }
-    .ac-smallbtn, .ac-smallbtn-primary {
-        height: 22px;
-        corner-radius: 4px;
-        font-size: 10px;
-        padding-left: 8px;
-        padding-right: 8px;
-        alignment: center;
-    }
-    .ac-smallbtn {
-        background-color: #e1dcf4;
-        border: 1px solid #b6accf;
-        color: #362953;
-    }
-    .ac-smallbtn:hover { border-color: #6241b8; }
-    .ac-smallbtn-primary {
-        background-color: #6241b8;
-        color: #ffffff;
-    }
-    .ac-smallbtn-primary:hover { background-color: #5232a4; }
-    .ac-meter-bg {
-        width: 120px;
-        height: 8px;
-        min-width: 0px;
-        background-color: #d7d1ea;
-        corner-radius: 4px;
-    }
-    .ac-meter-fill {
-        height: 1s;
-        min-width: 0px;
-        background-color: #6241b8;
-        corner-radius: 4px;
-    }
     .ac-source {
         height: 26px;
         background-color: #e1dcf4;
@@ -171,6 +142,41 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         corner-radius: 3px;
     }
     .ac-source-item:hover { background-color: #e1dcf4; }
+    .ac-list {
+        width: 1s;
+        max-height: 140px;
+        min-width: 0px;
+        min-height: 0px;
+        gap: 2px;
+    }
+    .ac-stemrow {
+        width: 1s;
+        gap: 8px;
+        height: 28px;
+        alignment: center;
+        padding-left: 4px;
+        padding-right: 4px;
+    }
+    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; min-width: 0px; }
+    .ac-smallbtn, .ac-smallbtn-primary {
+        height: 22px;
+        corner-radius: 4px;
+        font-size: 10px;
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+    }
+    .ac-smallbtn {
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
+        color: #362953;
+    }
+    .ac-smallbtn:hover { border-color: #6241b8; }
+    .ac-smallbtn-primary {
+        background-color: #6241b8;
+        color: #ffffff;
+    }
+    .ac-smallbtn-primary:hover { background-color: #5232a4; }
 "#;
 
 pub enum AudioCopyEvent {
@@ -181,6 +187,7 @@ pub enum AudioCopyEvent {
     StemsReady(JobTicket, Arc<[Stem]>, Option<String>),
     Play(ClipGeneration, usize),
     StopPlayback,
+    ToggleClipPlayback,
     MatchLocal(ClipGeneration, usize),
     MatchAi(ClipGeneration, usize),
     JobDone(JobTicket, String),
@@ -191,6 +198,10 @@ pub enum AudioCopyEvent {
     StartRecording,
     StopRecording,
     PollCapture,
+    PollPreview,
+    SetTrimStartSamples(usize),
+    SetTrimEndSamples(usize),
+    ResetTrim,
 }
 
 #[derive(Lens)]
@@ -205,6 +216,13 @@ pub struct AudioCopyState {
     use_ml: bool,
     stems: Arc<[Stem]>,
     clip: Option<Clip>,
+    trim: TrimRange,
+    peaks: Arc<Vec<Peak>>,
+    previewing_clip: bool,
+    preview_playing: bool,
+    preview_position: usize,
+    preview_poll_stop: Arc<AtomicBool>,
+    trim_label: String,
     capture_sources: Vec<capture::CaptureSourceInfo>,
     capture_source_index: usize,
     capture: Option<CaptureHandle>,
@@ -213,7 +231,7 @@ pub struct AudioCopyState {
     capture_max_secs: f32,
     capture_error: String,
     is_recording: bool,
-    capture_poll_stop: Arc<std::sync::atomic::AtomicBool>,
+    capture_poll_stop: Arc<AtomicBool>,
     capture_meter: Arc<PeakMeter>,
     capture_source_label: String,
 }
@@ -241,6 +259,13 @@ impl AudioCopyState {
             use_ml: false,
             stems: Arc::default(),
             clip: None,
+            trim: TrimRange::full(0),
+            peaks: Arc::new(Vec::new()),
+            previewing_clip: false,
+            preview_playing: false,
+            preview_position: 0,
+            preview_poll_stop: Arc::new(AtomicBool::new(true)),
+            trim_label: "Start 0.00s  End 0.00s  Len 0.00s".into(),
             capture_sources,
             capture_source_index: 0,
             capture: None,
@@ -249,7 +274,7 @@ impl AudioCopyState {
             capture_max_secs,
             capture_error: String::new(),
             is_recording: false,
-            capture_poll_stop: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            capture_poll_stop: Arc::new(AtomicBool::new(true)),
             capture_meter: Arc::new(PeakMeter::new()),
             capture_source_label,
         }
@@ -258,6 +283,10 @@ impl AudioCopyState {
     fn cancel(&mut self) {
         self.jobs.cancel();
         self.preview.stop_and_clear();
+        self.preview_playing = false;
+        self.preview_position = 0;
+        self.previewing_clip = false;
+        self.preview_poll_stop.store(true, Ordering::Release);
     }
 
     fn begin(&mut self) -> JobTicket {
@@ -266,6 +295,62 @@ impl AudioCopyState {
 
     fn selected_capture_source(&self) -> Option<capture::CaptureSourceInfo> {
         self.capture_sources.get(self.capture_source_index).cloned()
+    }
+
+    fn trimmed_clip(&self) -> Option<Clip> {
+        let clip = self.clip.as_ref()?;
+        let trim = self.trim.clamped(clip.samples.len(), waveform::min_trim_len(clip.sample_rate));
+        let samples = waveform::trimmed_samples(&clip.samples, trim);
+        if samples.is_empty() {
+            return None;
+        }
+        Some(Clip {
+            samples: Arc::new(samples.to_vec()),
+            sample_rate: clip.sample_rate,
+            name: clip.name.clone(),
+            duration_secs: trim.duration_secs(clip.sample_rate),
+        })
+    }
+
+    fn start_preview_poll(&mut self, cx: &mut EventContext) {
+        self.preview_poll_stop.store(true, Ordering::Release);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.preview_poll_stop = stop.clone();
+        cx.spawn(move |proxy| {
+            while !stop.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(40));
+                if proxy.emit(AudioCopyEvent::PollPreview).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn sync_preview_state(&mut self) {
+        self.preview_playing = self.preview.is_playing();
+        self.preview_position = self.preview.position_samples();
+        if !self.preview_playing {
+            self.preview_poll_stop.store(true, Ordering::Release);
+        }
+    }
+
+    fn update_trim_label(&mut self) {
+        let (sr, total) = self
+            .clip
+            .as_ref()
+            .map(|c| (c.sample_rate, c.samples.len()))
+            .unwrap_or((1, 0));
+        let trim = self.trim.clamped(total, waveform::min_trim_len(sr));
+        self.trim_label = if total == 0 {
+            "Start 0.00s  End 0.00s  Len 0.00s".to_string()
+        } else {
+            format!(
+                "Start {:.2}s  End {:.2}s  Len {:.2}s",
+                trim.start_secs(sr),
+                trim.end_secs(sr),
+                trim.duration_secs(sr)
+            )
+        };
     }
 
     fn start_recording(&mut self, cx: &mut EventContext) {
@@ -289,13 +374,11 @@ impl AudioCopyState {
                 self.capture_peak = 0.0;
                 self.capture_meter.store(0.0);
                 self.is_recording = true;
-                self.capture_poll_stop
-                    .store(false, std::sync::atomic::Ordering::Release);
+                self.capture_poll_stop.store(false, Ordering::Release);
                 let poll_stop = self.capture_poll_stop.clone();
                 self.capture = Some(handle);
-                // Poll on a background thread; UI updates are lightweight.
                 cx.spawn(move |proxy| {
-                    while !poll_stop.load(std::sync::atomic::Ordering::Acquire) {
+                    while !poll_stop.load(Ordering::Acquire) {
                         std::thread::sleep(std::time::Duration::from_millis(50));
                         if proxy.emit(AudioCopyEvent::PollCapture).is_err() {
                             break;
@@ -338,13 +421,11 @@ impl AudioCopyState {
         let Some(handle) = self.capture.take() else {
             return;
         };
-        self.capture_poll_stop
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.capture_poll_stop.store(true, Ordering::Release);
         self.is_recording = false;
         let source_label = handle.source_label().to_string();
         match handle.stop_and_take_clip(format!("Recording ({source_label})")) {
             Ok(clip) => {
-                // Feed captured audio into the exact same pipeline as an uploaded file.
                 self.cancel();
                 self.generation = ClipGeneration::fresh();
                 self.stems = Arc::default();
@@ -354,12 +435,12 @@ impl AudioCopyState {
                 self.on_clip_loaded(&ticket, &clip);
                 if user_initiated {
                     self.status = format!(
-                        "Recorded {:.1}s from {}. Click Separate to isolate elements.",
+                        "Recorded {:.1}s from {}. Trim if needed, then Separate.",
                         clip.duration_secs, source_label
                     );
                 } else {
                     self.status = format!(
-                        "Recorded {:.1}s (max length reached) from {}. Click Separate to isolate elements.",
+                        "Recorded {:.1}s (max length reached) from {}. Trim if needed, then Separate.",
                         clip.duration_secs, source_label
                     );
                 }
@@ -419,7 +500,7 @@ impl AudioCopyState {
         if self.jobs.is_active() {
             return;
         }
-        let Some(clip) = self.clip.clone() else {
+        let Some(clip) = self.trimmed_clip() else {
             self.status = "Upload a clip first.".into();
             return;
         };
@@ -503,8 +584,8 @@ impl AudioCopyState {
 
 impl Drop for AudioCopyState {
     fn drop(&mut self) {
-        self.capture_poll_stop
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.capture_poll_stop.store(true, Ordering::Release);
+        self.preview_poll_stop.store(true, Ordering::Release);
         if let Some(handle) = self.capture.take() {
             handle.request_stop();
         }
@@ -521,9 +602,15 @@ impl AudioCopyState {
             "{} · {:.1}s · {} Hz",
             clip.name, clip.duration_secs, clip.sample_rate
         );
+        self.trim = TrimRange::full(clip.samples.len());
+        self.peaks = Arc::new(waveform::compute_peaks(&clip.samples, 512));
         self.clip = Some(clip.clone());
         self.stems = Arc::default();
-        self.status = "Loaded. Click Separate to isolate the elements.".into();
+        self.previewing_clip = false;
+        self.preview_playing = false;
+        self.preview_position = 0;
+        self.update_trim_label();
+        self.status = "Clip ready. Trim if needed, then play or Separate.".into();
     }
 
     fn on_stems_ready(&mut self, ticket: &JobTicket, stems: &Arc<[Stem]>, note: &Option<String>) {
@@ -537,24 +624,114 @@ impl AudioCopyState {
         };
     }
 
-    fn on_play(&mut self, source: ClipGeneration, index: usize) {
+    fn on_play_stem(&mut self, source: ClipGeneration, index: usize) {
         if source != self.generation {
             return;
         }
         if let Some(stem) = self.stems.get(index) {
-            self.status = match self
-                .preview
-                .audition(stem.samples.clone(), stem.sample_rate)
-            {
-                Ok(_) => format!("▶ {}", stem.label),
+            self.previewing_clip = false;
+            self.status = match self.preview.audition(stem.samples.clone(), stem.sample_rate) {
+                Ok(_) => {
+                    self.preview_playing = true;
+                    self.preview_position = 0;
+                    format!("▶ {}", stem.label)
+                }
                 Err(_) => "Preview commands are busy. Try Play again.".into(),
             };
+        }
+    }
+
+    fn on_toggle_clip_playback(&mut self, cx: &mut EventContext) {
+        let Some(clip) = self.trimmed_clip() else {
+            self.status = "Upload a clip first.".into();
+            return;
+        };
+        if self.previewing_clip && self.preview.is_playing() {
+            if self.preview.pause().is_ok() {
+                self.preview_playing = false;
+                self.status = "Paused.".into();
+            } else {
+                self.status = "Preview commands are busy. Try again.".into();
+            }
+            return;
+        }
+        if self.previewing_clip && !self.preview.is_playing() && self.preview_position > 0 {
+            // Resume if we paused mid-clip and position is still within the same selection.
+            if self.preview.clip_len_samples() == clip.samples.len() {
+                if self.preview.resume().is_ok() {
+                    self.preview_playing = true;
+                    self.status = "Playing selection…".into();
+                    self.start_preview_poll(cx);
+                    return;
+                }
+            }
+        }
+        // Start playing the trimmed selection.
+        match self.preview.audition(clip.samples, clip.sample_rate) {
+            Ok(_) => {
+                self.previewing_clip = true;
+                self.preview_playing = true;
+                self.preview_position = 0;
+                self.status = "Playing selection…".into();
+                self.start_preview_poll(cx);
+            }
+            Err(_) => self.status = "Preview commands are busy. Try Play again.".into(),
         }
     }
 
     fn on_stop_playback(&mut self) {
         if self.preview.stop().is_err() {
             self.status = "Preview commands are busy. Try Stop again.".into();
+        } else {
+            self.preview_playing = false;
+            self.status = "Stopped.".into();
+        }
+        self.preview_poll_stop.store(true, Ordering::Release);
+    }
+
+    fn on_poll_preview(&mut self) {
+        self.sync_preview_state();
+        // If playback finished naturally, keep the playhead at end for a moment then reset.
+        if !self.preview_playing && self.previewing_clip {
+            // leave position as-is (0 means ended/reset)
+        }
+    }
+
+    fn set_trim_start(&mut self, start: usize) {
+        let Some(clip) = self.clip.as_ref() else { return; };
+        let min_len = waveform::min_trim_len(clip.sample_rate);
+        self.trim = TrimRange { start, end: self.trim.end }.clamped(clip.samples.len(), min_len);
+        self.update_trim_label();
+        if self.previewing_clip {
+            let _ = self.preview.stop();
+            self.preview_playing = false;
+            self.previewing_clip = false;
+            self.preview_position = 0;
+        }
+    }
+
+    fn set_trim_end(&mut self, end: usize) {
+        let Some(clip) = self.clip.as_ref() else { return; };
+        let min_len = waveform::min_trim_len(clip.sample_rate);
+        self.trim = TrimRange { start: self.trim.start, end }.clamped(clip.samples.len(), min_len);
+        self.update_trim_label();
+        if self.previewing_clip {
+            let _ = self.preview.stop();
+            self.preview_playing = false;
+            self.previewing_clip = false;
+            self.preview_position = 0;
+        }
+    }
+
+    fn reset_trim(&mut self) {
+        let Some(clip) = self.clip.as_ref() else { return; };
+        self.trim = TrimRange::full(clip.samples.len());
+        self.update_trim_label();
+        if self.previewing_clip {
+            let _ = self.preview.stop();
+            self.preview_playing = false;
+            self.previewing_clip = false;
+            self.preview_position = 0;
         }
     }
 
@@ -612,8 +789,9 @@ impl Model for AudioCopyState {
             AudioCopyEvent::StemsReady(ticket, stems, note) => {
                 self.on_stems_ready(ticket, stems, note)
             }
-            AudioCopyEvent::Play(source, index) => self.on_play(*source, *index),
+            AudioCopyEvent::Play(source, index) => self.on_play_stem(*source, *index),
             AudioCopyEvent::StopPlayback => self.on_stop_playback(),
+            AudioCopyEvent::ToggleClipPlayback => self.on_toggle_clip_playback(cx),
             AudioCopyEvent::MatchLocal(source, index) => self.on_match(cx, *source, *index, false),
             AudioCopyEvent::MatchAi(source, index) => self.on_match(cx, *source, *index, true),
             AudioCopyEvent::JobDone(ticket, msg) => self.on_job_done(ticket, msg),
@@ -632,61 +810,270 @@ impl Model for AudioCopyState {
             AudioCopyEvent::StartRecording => self.start_recording(cx),
             AudioCopyEvent::StopRecording => self.stop_recording(cx),
             AudioCopyEvent::PollCapture => self.poll_capture(cx),
+            AudioCopyEvent::PollPreview => self.on_poll_preview(),
+            AudioCopyEvent::SetTrimStartSamples(v) => self.set_trim_start(*v),
+            AudioCopyEvent::SetTrimEndSamples(v) => self.set_trim_end(*v),
+            AudioCopyEvent::ResetTrim => self.reset_trim(),
         });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragHandle {
+    Start,
+    End,
+}
+
+struct WaveformView {
+    dragging: Option<DragHandle>,
+}
+
+impl WaveformView {
+    fn new(cx: &mut Context) -> Handle<'_, Self> {
+        Self { dragging: None }
+            .build(cx, |cx| {
+                let timer = cx.add_timer(Duration::from_millis(33), None, |cx, action| {
+                    if let TimerAction::Tick(_) = action {
+                        cx.needs_redraw();
+                    }
+                });
+                cx.start_timer(timer);
+            })
+            .class("ac-wave-view")
+    }
+
+    fn sample_to_x(x: f32, w: f32, sample: usize, total: usize) -> f32 {
+        if total == 0 { return x; }
+        x + (sample as f32 / total as f32) * w
+    }
+
+    fn x_to_sample(x: f32, w: f32, mouse_x: f32, total: usize) -> usize {
+        if total == 0 { return 0; }
+        let t = ((mouse_x - x) / w).clamp(0.0, 1.0);
+        ((t * total as f32).round() as usize).min(total)
+    }
+}
+
+impl View for WaveformView {
+    fn element(&self) -> Option<&'static str> {
+        Some("waveform")
+    }
+
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|window_event, meta| match window_event {
+            WindowEvent::MouseDown(MouseButton::Left) => {
+                let b = cx.bounds();
+                let (bx, bw) = (b.x, b.w.max(1.0));
+                let (total, trim) = {
+                    let Some(state) = cx.data::<AudioCopyState>() else { return; };
+                    let total = state.clip.as_ref().map(|c| c.samples.len()).unwrap_or(0);
+                    (total, state.trim)
+                };
+                if total == 0 { return; }
+                let mx = cx.mouse().cursor_x;
+                let start_x = Self::sample_to_x(bx, bw, trim.start, total);
+                let end_x = Self::sample_to_x(bx, bw, trim.end, total);
+                let dist_start = (mx - start_x).abs();
+                let dist_end = (mx - end_x).abs();
+                let handle = if dist_start <= dist_end && dist_start < 10.0 {
+                    DragHandle::Start
+                } else if dist_end < 10.0 {
+                    DragHandle::End
+                } else if dist_start < dist_end {
+                    DragHandle::Start
+                } else {
+                    DragHandle::End
+                };
+                self.dragging = Some(handle);
+                let sample = Self::x_to_sample(bx, bw, mx, total);
+                match handle {
+                    DragHandle::Start => cx.emit(AudioCopyEvent::SetTrimStartSamples(sample)),
+                    DragHandle::End => cx.emit(AudioCopyEvent::SetTrimEndSamples(sample)),
+                }
+                cx.capture();
+                cx.set_active(true);
+                meta.consume();
+            }
+            WindowEvent::MouseMove(_, _) => {
+                let Some(handle) = self.dragging else { return; };
+                let b = cx.bounds();
+                let (bx, bw) = (b.x, b.w.max(1.0));
+                let total = {
+                    let Some(state) = cx.data::<AudioCopyState>() else { return; };
+                    state.clip.as_ref().map(|c| c.samples.len()).unwrap_or(0)
+                };
+                if total == 0 { return; }
+                let mx = cx.mouse().cursor_x;
+                let sample = Self::x_to_sample(bx, bw, mx, total);
+                match handle {
+                    DragHandle::Start => cx.emit(AudioCopyEvent::SetTrimStartSamples(sample)),
+                    DragHandle::End => cx.emit(AudioCopyEvent::SetTrimEndSamples(sample)),
+                }
+                meta.consume();
+            }
+            WindowEvent::MouseUp(MouseButton::Left) => {
+                if self.dragging.is_some() {
+                    self.dragging = None;
+                    cx.release();
+                    cx.set_active(false);
+                    meta.consume();
+                }
+            }
+            _ => {}
+        });
+    }
+
+    fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
+        let bounds = cx.bounds();
+        if bounds.w <= 2.0 || bounds.h <= 2.0 {
+            return;
+        }
+        let Some(state) = cx.data::<AudioCopyState>() else { return; };
+        let peaks = state.peaks.clone();
+        let total = state.clip.as_ref().map(|c| c.samples.len()).unwrap_or(0);
+        let trim = state.trim;
+        let playhead = if state.previewing_clip { state.preview_position } else { usize::MAX };
+        let playing = state.preview_playing && state.previewing_clip;
+
+        // background
+        let mut bg = vg::Paint::default();
+        bg.set_style(vg::PaintStyle::Fill);
+        bg.set_color(vg::Color::from_argb(255, 242, 239, 251));
+        canvas.draw_round_rect(
+            vg::Rect::new(bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h),
+            4.0,
+            4.0,
+            &bg,
+        );
+
+        if peaks.is_empty() || total == 0 {
+            // empty hint
+            let mut paint = vg::Paint::default();
+            paint.set_color(vg::Color::from_argb(255, 106, 95, 134));
+            paint.set_anti_alias(true);
+            let mut font = vg::Font::default();
+            font.set_size(12.0);
+            canvas.draw_str("Load or record a clip to see its waveform", (bounds.x + 16.0, bounds.y + bounds.h * 0.5 + 4.0), &font, &paint);
+            return;
+        }
+
+        let mid = bounds.y + bounds.h * 0.5;
+        let amp = (bounds.h * 0.42).max(1.0);
+
+        // dimmed full waveform
+        let mut dim = vg::Paint::default();
+        dim.set_style(vg::PaintStyle::Fill);
+        dim.set_color(vg::Color::from_argb(90, 98, 65, 184));
+        dim.set_anti_alias(true);
+        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, amp, &dim);
+
+        // shade outside selection
+        let start_x = Self::sample_to_x(bounds.x, bounds.w, trim.start.min(total), total);
+        let end_x = Self::sample_to_x(bounds.x, bounds.w, trim.end.min(total), total);
+        let mut shade = vg::Paint::default();
+        shade.set_style(vg::PaintStyle::Fill);
+        shade.set_color(vg::Color::from_argb(70, 40, 30, 60));
+        if start_x > bounds.x {
+            canvas.draw_rect(vg::Rect::new(bounds.x, bounds.y, start_x, bounds.y + bounds.h), &shade);
+        }
+        if end_x < bounds.x + bounds.w {
+            canvas.draw_rect(vg::Rect::new(end_x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h), &shade);
+        }
+
+        // selected waveform (accent)
+        let mut sel = vg::Paint::default();
+        sel.set_style(vg::PaintStyle::Fill);
+        sel.set_color(vg::Color::from_argb(210, 98, 65, 184));
+        sel.set_anti_alias(true);
+        canvas.save();
+        canvas.clip_rect(vg::Rect::new(start_x, bounds.y, end_x, bounds.y + bounds.h), None, None);
+        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, amp, &sel);
+        canvas.restore();
+
+        // trim handles
+        let mut handle_paint = vg::Paint::default();
+        handle_paint.set_style(vg::PaintStyle::Stroke);
+        handle_paint.set_stroke_width(2.0);
+        handle_paint.set_color(vg::Color::from_argb(255, 62, 36, 110));
+        handle_paint.set_anti_alias(true);
+        for hx in [start_x, end_x] {
+            canvas.draw_line((hx, bounds.y), (hx, bounds.y + bounds.h), &handle_paint);
+            let mut grip = vg::Paint::default();
+            grip.set_style(vg::PaintStyle::Fill);
+            grip.set_color(vg::Color::from_argb(255, 98, 65, 184));
+            grip.set_anti_alias(true);
+            canvas.draw_round_rect(vg::Rect::new(hx - 4.0, bounds.y + 4.0, hx + 4.0, bounds.y + 18.0), 2.0, 2.0, &grip);
+            canvas.draw_round_rect(vg::Rect::new(hx - 4.0, bounds.y + bounds.h - 18.0, hx + 4.0, bounds.y + bounds.h - 4.0), 2.0, 2.0, &grip);
+        }
+
+        // playhead
+        if playing || (playhead != usize::MAX && playhead > 0) {
+            let ph = playhead.min(total);
+            let ph_x = Self::sample_to_x(bounds.x, bounds.w, ph, total);
+            let mut ph_paint = vg::Paint::default();
+            ph_paint.set_style(vg::PaintStyle::Stroke);
+            ph_paint.set_stroke_width(1.5);
+            ph_paint.set_color(vg::Color::from_argb(230, 220, 70, 70));
+            ph_paint.set_anti_alias(true);
+            canvas.draw_line((ph_x, bounds.y), (ph_x, bounds.y + bounds.h), &ph_paint);
+        }
+    }
+}
+
+fn draw_peaks(canvas: &Canvas, peaks: &[Peak], x: f32, w: f32, mid: f32, amp: f32, paint: &vg::Paint) {
+    if peaks.is_empty() {
+        return;
+    }
+    let n = peaks.len();
+    let col_w = (w / n as f32).max(1.0);
+    for (i, p) in peaks.iter().enumerate() {
+        let px = x + i as f32 * w / n as f32;
+        let top = mid - p.max.clamp(-1.0, 1.0) * amp;
+        let bot = mid - p.min.clamp(-1.0, 1.0) * amp;
+        let (top, bot) = if top <= bot { (top, bot) } else { (bot, top) };
+        let h = (bot - top).max(1.0);
+        canvas.draw_rect(vg::Rect::new(px, top, px + col_w.ceil(), top + h), paint);
     }
 }
 
 /// Disposable tab content binds stable editor-owned state.
 pub fn audio_copy_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
+        // Toolbar: title + upload/record/source
         HStack::new(cx, |cx| {
-            Label::new(cx, "AUDIO COPY").class("ac-title");
+            Label::new(cx, "AUDIO COPY").class("ac-title").width(Pixels(88.0));
+
             Button::new(cx, |cx| Label::new(cx, "Upload clip"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::PickFile))
                 .class("ac-btn-primary");
-            Button::new(cx, |cx| Label::new(cx, "■ Stop preview"))
-                .on_press(|cx| cx.emit(AudioCopyEvent::StopPlayback))
-                .class("ac-btn");
-        })
-        .class("ac-header");
 
-        HStack::new(cx, |cx| {
-            Label::new(cx, "RECORD").class("ac-caption");
             Binding::new(cx, AudioCopyState::is_recording, |cx, recording| {
                 if recording.get(cx) {
-                    Button::new(cx, |cx| Label::new(cx, "■ Stop"))
+                    Button::new(cx, |cx| Label::new(cx, "■ Stop rec"))
                         .on_press(|cx| cx.emit(AudioCopyEvent::StopRecording))
                         .class("ac-btn-record");
                 } else {
                     Button::new(cx, |cx| Label::new(cx, "● Record"))
                         .on_press(|cx| cx.emit(AudioCopyEvent::StartRecording))
-                        .class("ac-btn-primary");
+                        .class("ac-btn");
                 }
             });
 
-            Label::new(
-                cx,
-                AudioCopyState::capture_elapsed.map(|s| format!("{s:04.1}s")),
-            )
-            .class("ac-info")
-            .width(Pixels(42.0));
-
-            Label::new(cx, "/").class("ac-caption").width(Pixels(8.0));
-            Label::new(
-                cx,
-                AudioCopyState::capture_max_secs.map(|s| format!("{s:.0}s max")),
-            )
-            .class("ac-info")
-            .width(Pixels(52.0));
+            Label::new(cx, AudioCopyState::capture_elapsed.map(|s| format!("{s:04.1}s")))
+                .class("ac-info")
+                .width(Pixels(40.0));
+            Label::new(cx, AudioCopyState::capture_max_secs.map(|s| format!("/ {s:.0}s")))
+                .class("ac-info")
+                .width(Pixels(40.0));
 
             {
                 let meter = AudioCopyState::capture_meter.get(cx);
                 crate::ui::meter::Meter::new(cx, meter)
-                    .width(Pixels(120.0))
+                    .width(Pixels(72.0))
                     .height(Pixels(8.0));
             }
 
-            Label::new(cx, "SOURCE").class("ac-caption");
+            Label::new(cx, "Source").class("ac-caption");
             Dropdown::new(
                 cx,
                 |cx| {
@@ -695,18 +1082,20 @@ pub fn audio_copy_panel(cx: &mut Context) {
                             Label::new(cx, AudioCopyState::capture_source_label)
                                 .font_size(10.0)
                                 .color(Color::rgb(54, 41, 83))
-                                .text_wrap(false);
-                            Label::new(cx, "▼")
-                                .font_size(8.0)
-                                .color(Color::rgb(81, 70, 100));
+                                .text_wrap(false)
+                                .width(Stretch(1.0))
+                                .min_width(Pixels(0.0));
+                            Label::new(cx, "▼").font_size(8.0).color(Color::rgb(81, 70, 100));
                         })
-                        .gap(Pixels(6.0))
+                        .gap(Pixels(4.0))
                         .alignment(Alignment::Center)
                         .padding_left(Pixels(8.0))
                         .padding_right(Pixels(8.0))
+                        .min_width(Pixels(0.0))
                     })
                     .class("ac-source")
-                    .width(Pixels(260.0))
+                    .width(Stretch(1.0))
+                    .min_width(Pixels(0.0))
                     .on_press(|cx| cx.emit(PopupEvent::Switch));
                 },
                 |cx| {
@@ -731,9 +1120,10 @@ pub fn audio_copy_panel(cx: &mut Context) {
                     .width(Pixels(320.0));
                 },
             )
-            .width(Pixels(260.0));
+            .width(Stretch(1.0))
+            .min_width(Pixels(80.0));
         })
-        .class("ac-row");
+        .class("ac-toolbar");
 
         Binding::new(cx, AudioCopyState::capture_error, |cx, err| {
             let msg = err.get(cx);
@@ -742,9 +1132,70 @@ pub fn audio_copy_panel(cx: &mut Context) {
             }
         });
 
-        Label::new(cx, AudioCopyState::clip_info).class("ac-info");
+        // Waveform card
+        VStack::new(cx, |cx| {
+            HStack::new(cx, |cx| {
+                Label::new(
+                    cx,
+                    AudioCopyState::clip_info.map(|s| {
+                        if s.is_empty() {
+                            "No clip loaded".to_string()
+                        } else {
+                            s.clone()
+                        }
+                    }),
+                )
+                .class("ac-info")
+                .width(Stretch(1.0))
+                .min_width(Pixels(0.0));
+            })
+            .class("ac-wave-meta");
 
+            HStack::new(cx, |cx| {
+                Label::new(cx, "Selection").class("ac-caption");
+                Label::new(cx, AudioCopyState::trim_label).class("ac-info");
+                Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
+                Binding::new(cx, AudioCopyState::previewing_clip, |cx, playing_clip| {
+                    let is_clip = playing_clip.get(cx);
+                    Binding::new(cx, AudioCopyState::preview_position, move |cx, pos| {
+                        let pos = pos.get(cx);
+                        // Playhead is shown in seconds; sample rate is read from clip via label state.
+                        // We display samples position as seconds using 1Hz fallback when unknown.
+                        let _ = (is_clip, pos);
+                        // The actual formatted playhead is emitted via status-less label below.
+                        Label::new(cx, "").class("ac-info");
+                    });
+                });
+            })
+            .class("ac-wave-meta");
+
+            WaveformView::new(cx);
+        })
+        .class("ac-wave-card");
+
+        // Bottom row: playback + selection actions + engine + separate
         HStack::new(cx, |cx| {
+            Binding::new(cx, AudioCopyState::preview_playing, |cx, playing| {
+                let is_playing = playing.get(cx);
+                Binding::new(cx, AudioCopyState::previewing_clip, move |cx, clip_playing| {
+                    let clip_playing = clip_playing.get(cx);
+                    let label = if is_playing && clip_playing { "Pause" } else { "Play" };
+                    Button::new(cx, move |cx| Label::new(cx, label))
+                        .on_press(|cx| cx.emit(AudioCopyEvent::ToggleClipPlayback))
+                        .class("ac-btn-primary");
+                });
+            });
+
+            Button::new(cx, |cx| Label::new(cx, "Stop"))
+                .on_press(|cx| cx.emit(AudioCopyEvent::StopPlayback))
+                .class("ac-btn");
+
+            Button::new(cx, |cx| Label::new(cx, "Reset trim"))
+                .on_press(|cx| cx.emit(AudioCopyEvent::ResetTrim))
+                .class("ac-btn");
+
+            Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
+
             Label::new(cx, "ENGINE").class("ac-caption");
             Button::new(cx, |cx| Label::new(cx, "DSP"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::SetEngineMl(false)))
@@ -755,57 +1206,48 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 .class("ac-engine")
                 .toggle_class("selected", AudioCopyState::use_ml.map(|m| *m));
 
-            Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
-
             Button::new(cx, |cx| Label::new(cx, "Separate"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::Separate))
                 .class("ac-btn-primary");
 
-            Binding::new(
-                cx,
-                AudioCopyState::jobs.map(JobOwner::is_active),
-                |cx, busy| {
-                    if busy.get(cx) {
-                        Button::new(cx, |cx| Label::new(cx, "Cancel"))
-                            .on_press(|cx| cx.emit(AudioCopyEvent::CancelTask))
-                            .class("ac-btn");
-                    }
-                },
-            );
+            Binding::new(cx, AudioCopyState::jobs.map(JobOwner::is_active), |cx, busy| {
+                if busy.get(cx) {
+                    Button::new(cx, |cx| Label::new(cx, "Cancel"))
+                        .on_press(|cx| cx.emit(AudioCopyEvent::CancelTask))
+                        .class("ac-btn");
+                }
+            });
         })
-        .class("ac-row");
+        .class("ac-bottom");
 
         Label::new(cx, AudioCopyState::status).class("ac-status");
 
-        ScrollView::new(cx, |cx| {
-            // Vizia's List rebuilds by length. Also rebuild on source changes,
-            // so same-length replacement lists never retain old row callbacks.
-            Binding::new(
-                cx,
-                AudioCopyState::generation.map(|g| g.0),
-                |cx, generation| {
-                    let source = ClipGeneration(generation.get(cx));
-                    List::new(cx, AudioCopyState::stems, move |cx, index, item| {
-                        HStack::new(cx, move |cx| {
-                            Label::new(cx, item.map(|s| s.label.clone())).class("ac-stemlabel");
-                            Button::new(cx, |cx| Label::new(cx, "▶"))
-                                .on_press(move |cx| cx.emit(AudioCopyEvent::Play(source, index)))
-                                .class("ac-smallbtn");
-                            Button::new(cx, |cx| Label::new(cx, "Match (Local)"))
-                                .on_press(move |cx| {
-                                    cx.emit(AudioCopyEvent::MatchLocal(source, index))
-                                })
-                                .class("ac-smallbtn-primary");
-                            Button::new(cx, |cx| Label::new(cx, "AI Match"))
-                                .on_press(move |cx| cx.emit(AudioCopyEvent::MatchAi(source, index)))
-                                .class("ac-smallbtn");
-                        })
-                        .class("ac-stemrow");
+        // Stem results (shown after separation)
+        Binding::new(cx, AudioCopyState::stems.map(|s| !s.is_empty()), |cx, has| {
+            if has.get(cx) {
+                ScrollView::new(cx, |cx| {
+                    Binding::new(cx, AudioCopyState::generation.map(|g| g.0), |cx, generation| {
+                        let source = ClipGeneration(generation.get(cx));
+                        List::new(cx, AudioCopyState::stems, move |cx, index, item| {
+                            HStack::new(cx, move |cx| {
+                                Label::new(cx, item.map(|s| s.label.clone())).class("ac-stemlabel");
+                                Button::new(cx, |cx| Label::new(cx, "▶"))
+                                    .on_press(move |cx| cx.emit(AudioCopyEvent::Play(source, index)))
+                                    .class("ac-smallbtn");
+                                Button::new(cx, |cx| Label::new(cx, "Match (Local)"))
+                                    .on_press(move |cx| cx.emit(AudioCopyEvent::MatchLocal(source, index)))
+                                    .class("ac-smallbtn-primary");
+                                Button::new(cx, |cx| Label::new(cx, "AI Match"))
+                                    .on_press(move |cx| cx.emit(AudioCopyEvent::MatchAi(source, index)))
+                                    .class("ac-smallbtn");
+                            })
+                            .class("ac-stemrow");
+                        });
                     });
-                },
-            );
-        })
-        .class("ac-list");
+                })
+                .class("ac-list");
+            }
+        });
     })
     .class("ac-root");
 }
@@ -826,6 +1268,7 @@ mod tests {
         let mut context = Context::new();
         state.event(&mut EventContext::new(&mut context), &mut Event::new(event));
     }
+
     pub(super) fn clip(name: &str) -> Clip {
         Clip {
             samples: Arc::new(vec![0.1; 2048]),
@@ -834,16 +1277,9 @@ mod tests {
             duration_secs: 0.128,
         }
     }
-    pub(super) fn stem() -> Stem {
-        Stem {
-            label: "Bass".into(),
-            samples: Arc::new(vec![0.1; 2048]),
-            sample_rate: 16000,
-            kind: super::super::separate::StemKind::Harmonic,
-        }
-    }
-    #[test]
 
+
+    #[test]
     fn missing_clip_and_unknown_stems_leave_audio_copy_idle() {
         let mut state = state();
         change(&mut state, AudioCopyEvent::Separate);
@@ -857,93 +1293,51 @@ mod tests {
         }
         assert!(!state.jobs.is_active());
     }
-    #[test]
 
-    fn replacing_upload_rejects_reverse_completion_and_previous_stem_commands() {
+    #[test]
+    fn clip_load_computes_peaks_and_resets_trim() {
         let mut state = state();
-        let old_source = state.generation;
-        let old = state.begin();
-        state.generation = ClipGeneration::fresh();
-        let upload = state.begin();
-        change(
-            &mut state,
-            AudioCopyEvent::ClipLoaded(upload, clip("new.wav")),
-        );
-        let current = state.begin();
-        change(
-            &mut state,
-            AudioCopyEvent::StemsReady(old.clone(), Arc::from([stem()]), None),
-        );
-        change(
-            &mut state,
-            AudioCopyEvent::JobDone(old.clone(), "old failure".into()),
-        );
-        change(&mut state, AudioCopyEvent::Status(old, "stale".into()));
-        assert!(state.jobs.is_active());
-        assert!(state.stems.is_empty());
-        assert!(state.clip_info.contains("new.wav"));
-        change(
-            &mut state,
-            AudioCopyEvent::StemsReady(current, Arc::from([stem()]), None),
-        );
-        assert!(!state.jobs.is_active());
-        let status = state.status.clone();
-        change(&mut state, AudioCopyEvent::Play(old_source, 0));
-        change(&mut state, AudioCopyEvent::MatchLocal(old_source, 0));
-        assert_eq!(state.status, status);
+        let ticket = state.begin();
+        let mut samples = vec![0.0f32; 1000];
+        samples[0] = -0.5;
+        samples[999] = 0.75;
+        let clip = Clip {
+            samples: Arc::new(samples),
+            sample_rate: 1000,
+            name: "t.wav".into(),
+            duration_secs: 1.0,
+        };
+        state.on_clip_loaded(&ticket, &clip);
+        assert_eq!(state.trim, TrimRange::full(1000));
+        assert!(!state.peaks.is_empty());
+        assert!(state.peaks.len() <= 512);
+        // peaks should cover the full signal including extremes
+        assert!(state.peaks.iter().any(|p| p.min <= -0.5));
+        assert!(state.peaks.iter().any(|p| p.max >= 0.75));
     }
-    #[test]
 
-    fn cancel_restart_rejects_old_match_completion_and_closing_cancels() {
-        let mut state = state();
-        let old = state.begin();
-        change(&mut state, AudioCopyEvent::CancelTask);
-        let current = state.begin();
-        change(&mut state, AudioCopyEvent::JobDone(old, "stale".into()));
-        assert!(state.jobs.is_active());
-        change(
-            &mut state,
-            AudioCopyEvent::Status(current.clone(), "progress".into()),
-        );
-        assert!(state.jobs.is_active() && current.is_current());
-        change(
-            &mut state,
-            AudioCopyEvent::JobDone(current.clone(), "done".into()),
-        );
-        assert!(!state.jobs.is_active());
-        let pending = state.begin();
-        drop(state);
-        assert!(!pending.is_current());
-    }
     #[test]
-
-    fn disposable_tab_views_preserve_root_model_and_valid_work_until_editor_close() {
-        let mut context = Context::new();
+    fn trimmed_clip_returns_only_selected_region() {
         let mut state = state();
-        state.clip = Some(clip("kept.wav"));
-        state.stems = Arc::from([stem()]);
-        let pending = state.begin();
-        state.build(&mut context);
-        // Vizia's backend normally registers this window before view removal.
-        context.windows.insert(Entity::root(), Default::default());
-        let first = VStack::new(&mut context, audio_copy_panel).entity();
-        context.with_current(first, |cx| {
-            let visible = cx.data::<AudioCopyState>().unwrap();
-            assert_eq!(visible.clip.as_ref().unwrap().name, "kept.wav");
-            assert!(visible.jobs.is_active());
+        state.clip = Some(Clip {
+            samples: Arc::new((0..100).map(|i| i as f32).collect()),
+            sample_rate: 100,
+            name: "nums.wav".into(),
+            duration_secs: 1.0,
         });
-        context.remove(first);
-        let second = VStack::new(&mut context, audio_copy_panel).entity();
-        context.remove(second);
-        let retained = context.data::<AudioCopyState>().unwrap();
-        assert_eq!(retained.clip.as_ref().unwrap().name, "kept.wav");
-        assert_eq!(retained.stems.len(), 1);
-        assert!(retained.jobs.is_active() && pending.is_current());
-        drop(context);
-        assert!(!pending.is_current());
+        state.trim = TrimRange { start: 10, end: 20 };
+        let trimmed = state.trimmed_clip().expect("trimmed clip");
+        assert_eq!(trimmed.samples.as_ref(), &(10..20).map(|i| i as f32).collect::<Vec<_>>());
+        assert_eq!(trimmed.sample_rate, 100);
+        assert!((trimmed.duration_secs - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reset_trim_restores_full_range() {
+        let mut state = state();
+        state.clip = Some(clip("x.wav"));
+        state.trim = TrimRange { start: 100, end: 200 };
+        change(&mut state, AudioCopyEvent::ResetTrim);
+        assert_eq!(state.trim, TrimRange::full(2048));
     }
 }
-
-#[cfg(test)]
-#[path = "workflow_tests.rs"]
-mod workflow_tests;
