@@ -397,3 +397,46 @@ fn preset_tools_save_and_reapply_the_current_host_patch() {
         "failed"
     );
 }
+
+#[test]
+fn locked_parameter_is_skipped_and_reports_diff() {
+    let params = Arc::new(SineParams::default());
+    let mut owner = JobOwner::default();
+    let ticket = owner.start(None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (mut proxy, events) = crate::ai::tests::executing_proxy(params.clone());
+    let before = bridge::read_state(&params);
+    let mut executor = ToolExecutor::new(&params, &ticket, CommandTarget::Chat)
+        .with_locked(["filter_cutoff".to_string()]);
+
+    let result = runtime.block_on(executor.dispatch(
+        &mut proxy,
+        "set_parameter",
+        &json!({"parameter":"filter_cutoff","value":1200.0}),
+    ));
+    assert_eq!(result["status"], "failed");
+    assert_eq!(result["parameter"], "filter_cutoff");
+    // No parameter gesture emitted (lock is reported as a tool log only).
+    assert!(
+        events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|e| !format!("{:?}", e).contains("RawParamEvent"))
+    );
+    // Value unchanged.
+    let state = bridge::read_state(&params);
+    assert_eq!(state["filter_cutoff"], before["filter_cutoff"]);
+}
+
+#[test]
+fn diff_explains_direction() {
+    use crate::parameter_access::ParameterValue as V;
+    let why = super::explain_change("filter_cutoff", V::Float(800.0), V::Float(1200.0));
+    assert!(why.contains("brighter"));
+    let why = super::explain_change("attack", V::Float(0.5), V::Float(0.01));
+    assert!(why.contains("snappier"));
+    let line = super::diff_line("filter_cutoff", V::Float(800.0), V::Float(1200.0));
+    assert!(line.contains("filter_cutoff: 800 -> 1200"));
+}

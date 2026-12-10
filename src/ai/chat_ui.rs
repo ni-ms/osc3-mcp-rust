@@ -18,6 +18,8 @@ pub const CHAT_STYLES: &str = r#"
         padding: 12px;
         gap: 10px;
         background-color: #eeeafa;
+        width: 1s;
+        height: 1s;
     }
     .chat-header {
         height: 26px;
@@ -100,6 +102,38 @@ pub const CHAT_STYLES: &str = r#"
         alignment: center;
     }
     .chat-stop:hover { background-color: #F43F5E; color: #eeeafa; }
+    .chip-row { height: 28px; gap: 6px; }
+    .prompt-chip {
+        height: 24px;
+        background-color: #e8e2f8;
+        border: 1px solid #b6accf;
+        corner-radius: 12px;
+        color: #514664;
+        font-size: 10px;
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+    }
+    .prompt-chip:hover { border-color: #6241b8; color: #261d40; }
+    .action-row { height: 26px; gap: 6px; }
+    .action-btn {
+        height: 24px;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
+        corner-radius: 4px;
+        color: #514664;
+        font-size: 10px;
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+    }
+    .action-btn:hover { border-color: #6241b8; }
+    .locks-line {
+        color: #7a3d52;
+        font-size: 9px;
+        height: 14px;
+        alignment: left;
+    }
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Data)]
@@ -142,6 +176,15 @@ pub enum ChatEvent {
     Command(Arc<super::tools::CommandRequest>),
     Stop,
     Clear,
+    PromptChip(String),
+    Undo,
+    SnapshotA,
+    SnapshotB,
+    RestoreA,
+    RestoreB,
+    LockChanged,
+    UnlockAll,
+    LockInput,
 }
 
 #[derive(Lens)]
@@ -153,6 +196,12 @@ pub struct ChatState {
     params: Arc<SineParams>,
     services: Arc<EditorServices>,
     jobs: JobOwner,
+    locked: Vec<String>,
+    last_changed: Vec<String>,
+    undo_snapshot: Option<super::preset::PresetData>,
+    snapshot_a: Option<super::preset::PresetData>,
+    snapshot_b: Option<super::preset::PresetData>,
+    lock_status: String,
 }
 
 impl Model for ChatState {
@@ -165,6 +214,15 @@ impl Model for ChatState {
             ChatEvent::Receive(ticket, text) => self.on_receive(ticket, text),
             ChatEvent::ToolLog(ticket, text) => self.on_tool_log(ticket, text),
             ChatEvent::Send => self.on_send(cx),
+            ChatEvent::PromptChip(prompt) => self.on_prompt_chip(cx, prompt.clone()),
+            ChatEvent::Undo => self.on_undo(cx),
+            ChatEvent::SnapshotA => self.on_snapshot_a(),
+            ChatEvent::SnapshotB => self.on_snapshot_b(),
+            ChatEvent::RestoreA => self.on_restore(cx, true),
+            ChatEvent::RestoreB => self.on_restore(cx, false),
+            ChatEvent::LockChanged => self.on_lock_changed(),
+            ChatEvent::UnlockAll => self.on_unlock_all(),
+            ChatEvent::LockInput => self.on_lock_input(),
         });
     }
 }
@@ -179,6 +237,12 @@ impl ChatState {
             params,
             services,
             jobs: JobOwner::default(),
+            locked: Vec::new(),
+            last_changed: Vec::new(),
+            undo_snapshot: None,
+            snapshot_a: None,
+            snapshot_b: None,
+            lock_status: "Locks: none".to_string(),
         }
     }
 
@@ -187,6 +251,30 @@ impl ChatState {
             role,
             text: text.into(),
         });
+    }
+
+    fn refresh_lock_status(&mut self) {
+        if self.locked.is_empty() {
+            self.lock_status = "Locks: none".to_string();
+        } else {
+            self.lock_status = format!("Locks ({}): {}", self.locked.len(), self.locked.join(", "));
+        }
+    }
+
+    fn capture_snapshot(&self) -> super::preset::PresetData {
+        super::preset::PresetData::capture(&self.params)
+    }
+
+    fn apply_snapshot(
+        &self,
+        cx: &mut EventContext,
+        snapshot: &super::preset::PresetData,
+    ) -> Result<(), String> {
+        let writes = snapshot.writes(&self.params)?;
+        for write in writes {
+            write.emit(&self.params, &mut |event| cx.emit(event))?;
+        }
+        Ok(())
     }
 
     fn on_stop(&mut self) {
@@ -200,6 +288,7 @@ impl ChatState {
         self.jobs.cancel();
         self.sending = false;
         self.status.clear();
+        self.last_changed.clear();
         self.messages = vec![greeting()];
     }
 
@@ -222,8 +311,120 @@ impl ChatState {
 
     fn on_tool_log(&mut self, ticket: &JobTicket, text: &str) {
         if self.jobs.accepts(ticket) {
+            // Track changed parameter names from diff logs ("🎛 name: ...") and preset load lines ("  • name: ...").
+            let candidate = text
+                .strip_prefix("🎛 ")
+                .or_else(|| text.strip_prefix("  • "))
+                .unwrap_or("");
+            if let Some((name, _)) = candidate.split_once(':') {
+                let name = name.trim().to_string();
+                if !name.is_empty()
+                    && !self.last_changed.contains(&name)
+                    && crate::parameter_access::ParameterId::from_name(&name).is_some()
+                {
+                    self.last_changed.push(name);
+                }
+            }
             self.push_message(Role::Tool, text);
         }
+    }
+
+    fn on_prompt_chip(&mut self, cx: &mut EventContext, prompt: String) {
+        if self.sending {
+            return;
+        }
+        self.input = prompt;
+        self.on_send(cx);
+    }
+
+    fn on_undo(&mut self, cx: &mut EventContext) {
+        let Some(snapshot) = self.undo_snapshot.clone() else {
+            self.push_message(Role::Tool, "No AI edit to undo.");
+            return;
+        };
+        // Save current as redo-like target by swapping into undo slot.
+        let current = self.capture_snapshot();
+        match self.apply_snapshot(cx, &snapshot) {
+            Ok(()) => {
+                self.undo_snapshot = Some(current);
+                self.push_message(Role::Tool, "↩ Restored previous snapshot (undo/toggle).");
+            }
+            Err(e) => self.push_message(Role::Tool, format!("Undo failed: {e}")),
+        }
+    }
+
+    fn on_snapshot_a(&mut self) {
+        self.snapshot_a = Some(self.capture_snapshot());
+        self.push_message(Role::Tool, "📌 Snapshot A saved.");
+    }
+
+    fn on_snapshot_b(&mut self) {
+        self.snapshot_b = Some(self.capture_snapshot());
+        self.push_message(Role::Tool, "📌 Snapshot B saved.");
+    }
+
+    fn on_restore(&mut self, cx: &mut EventContext, a: bool) {
+        let (label, snap) = if a {
+            ("A", self.snapshot_a.clone())
+        } else {
+            ("B", self.snapshot_b.clone())
+        };
+        let Some(snapshot) = snap else {
+            self.push_message(Role::Tool, format!("Snapshot {label} is empty."));
+            return;
+        };
+        // Keep undo snapshot so restore is reversible.
+        self.undo_snapshot = Some(self.capture_snapshot());
+        match self.apply_snapshot(cx, &snapshot) {
+            Ok(()) => self.push_message(Role::Tool, format!("🔁 Restored snapshot {label}.")),
+            Err(e) => self.push_message(Role::Tool, format!("Restore {label} failed: {e}")),
+        }
+    }
+
+    fn on_lock_changed(&mut self) {
+        if self.last_changed.is_empty() {
+            self.push_message(Role::Tool, "No recent AI-changed parameters to lock.");
+            return;
+        }
+        let mut added = 0usize;
+        for name in self.last_changed.clone() {
+            if !self.locked.contains(&name) {
+                self.locked.push(name);
+                added += 1;
+            }
+        }
+        self.refresh_lock_status();
+        self.push_message(
+            Role::Tool,
+            format!("🔒 Locked {added} parameter(s) from last AI edit."),
+        );
+    }
+
+    fn on_unlock_all(&mut self) {
+        self.locked.clear();
+        self.refresh_lock_status();
+        self.push_message(Role::Tool, "🔓 Cleared all parameter locks.");
+    }
+
+    fn on_lock_input(&mut self) {
+        let name = self.input.trim().to_string();
+        if name.is_empty() {
+            self.push_message(
+                Role::Tool,
+                "Type a parameter name (e.g. filter_cutoff) then press Lock.",
+            );
+            return;
+        }
+        if crate::parameter_access::ParameterId::from_name(&name).is_none() {
+            self.push_message(Role::Tool, format!("Unknown parameter '{name}'."));
+            return;
+        }
+        if !self.locked.contains(&name) {
+            self.locked.push(name.clone());
+        }
+        self.input.clear();
+        self.refresh_lock_status();
+        self.push_message(Role::Tool, format!("🔒 Locked {name}."));
     }
 
     fn on_send(&mut self, cx: &mut EventContext) {
@@ -244,6 +445,8 @@ impl ChatState {
             self.status = "AI workers are busy. Try again after a request finishes.".into();
             return;
         };
+        self.undo_snapshot = Some(self.capture_snapshot());
+        self.last_changed.clear();
         self.input.clear();
         self.push_message(Role::User, text);
         self.sending = true;
@@ -251,6 +454,7 @@ impl ChatState {
         let ticket = self.jobs.start(None);
         let params = self.params.clone();
         let services = self.services.clone();
+        let locked = self.locked.clone();
         let convo = self
             .messages
             .iter()
@@ -265,6 +469,7 @@ impl ChatState {
                     cfg: &cfg,
                     ticket,
                     client: &services.client,
+                    locked,
                 },
                 convo,
             ));
@@ -283,6 +488,57 @@ pub fn chat_panel(cx: &mut Context) {
                 .width(Pixels(44.0));
         })
         .class("chat-header");
+
+        // Prompt chips
+        HStack::new(cx, |cx| {
+            for (label, prompt) in [
+                (
+                    "Warmer",
+                    "Make the sound warmer and softer without changing the overall level too much.",
+                ),
+                ("Brighter", "Make the sound brighter and more present."),
+                ("Wider", "Make the sound wider and more spacious."),
+                ("More punch", "Make the sound more punchy and percussive."),
+                ("Darker pad", "Turn this into a darker, slower pad."),
+            ] {
+                let prompt = prompt.to_string();
+                Button::new(cx, move |cx| Label::new(cx, label))
+                    .on_press(move |cx| cx.emit(ChatEvent::PromptChip(prompt.clone())))
+                    .class("prompt-chip");
+            }
+        })
+        .class("chip-row");
+
+        // Edit controls: undo / A-B / locks
+        HStack::new(cx, |cx| {
+            Button::new(cx, |cx| Label::new(cx, "Undo"))
+                .on_press(|cx| cx.emit(ChatEvent::Undo))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "Save A"))
+                .on_press(|cx| cx.emit(ChatEvent::SnapshotA))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "Save B"))
+                .on_press(|cx| cx.emit(ChatEvent::SnapshotB))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "A"))
+                .on_press(|cx| cx.emit(ChatEvent::RestoreA))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "B"))
+                .on_press(|cx| cx.emit(ChatEvent::RestoreB))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "Lock changed"))
+                .on_press(|cx| cx.emit(ChatEvent::LockChanged))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "Lock name"))
+                .on_press(|cx| cx.emit(ChatEvent::LockInput))
+                .class("action-btn");
+            Button::new(cx, |cx| Label::new(cx, "Unlock all"))
+                .on_press(|cx| cx.emit(ChatEvent::UnlockAll))
+                .class("action-btn");
+        })
+        .class("action-row");
+
+        Label::new(cx, ChatState::lock_status).class("locks-line");
 
         let transcript = ScrollView::new(cx, |cx| {
             List::new(cx, ChatState::messages, |cx, _, item| {
@@ -329,7 +585,9 @@ pub fn chat_panel(cx: &mut Context) {
         })
         .class("chat-inputrow");
     })
-    .class("chat-root");
+    .class("chat-root")
+    .width(Stretch(1.0))
+    .height(Stretch(1.0));
 }
 
 #[cfg(test)]

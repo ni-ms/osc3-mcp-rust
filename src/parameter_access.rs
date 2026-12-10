@@ -103,6 +103,10 @@ macro_rules! catalogue {
             pub fn read_effective(self, params: &SineParams) -> ParameterValue {
                 self.descriptor().host_parameter(params).read_effective()
             }
+            pub fn from_name(name: &str) -> Option<Self> {
+                let name = name.trim();
+                Self::ALL.into_iter().find(|id| id.descriptor().name == name)
+            }
         }
         pub const CATALOG: [ParameterDescriptor; 63] = [$(ParameterDescriptor {
             id: ParameterId::$id, name: $name, host_id: $host, unit: $unit,
@@ -193,6 +197,19 @@ impl ParameterValue {
             Self::Bool(value) => json!(value),
             Self::Waveform(value) => json!(wave_to_id(value)),
             Self::FilterMode(value) => json!(mode_to_id(value)),
+        }
+    }
+
+    pub fn display(self) -> String {
+        match self {
+            Self::Float(value) => format!("{:.4}", value)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string(),
+            Self::Int(value) => value.to_string(),
+            Self::Bool(value) => if value { "on" } else { "off" }.to_string(),
+            Self::Waveform(value) => wave_to_id(value).to_string(),
+            Self::FilterMode(value) => mode_to_id(value).to_string(),
         }
     }
 }
@@ -508,6 +525,9 @@ impl ParameterWrite {
     }
     pub fn value(&self) -> &Value {
         &self.value
+    }
+    pub fn parsed(&self) -> ParameterValue {
+        self.parsed
     }
     #[cfg(test)]
     pub(crate) fn with_raw_value_for_test(mut self, value: Value) -> Self {
