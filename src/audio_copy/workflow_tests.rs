@@ -91,7 +91,10 @@ fn matching_validates_source_runtime_credentials_and_capacity() {
         AudioCopyEvent::MatchLocal(source, 0),
     ] {
         events.send(&mut state, ev);
-        assert_eq!(state.status, "Upload an audio clip to begin.");
+        assert_eq!(
+            state.status,
+            "Upload an audio clip or record system audio to begin."
+        );
     }
     state.jobs.cancel();
     events.send(&mut state, AudioCopyEvent::MatchAi(source, 0));
@@ -166,7 +169,10 @@ fn preview_reports_saturation_and_ignores_missing_stems() {
     let source = state.generation;
     let mut events = WorkerEvents::new();
     events.send(&mut state, AudioCopyEvent::Play(source, 1));
-    assert_eq!(state.status, "Upload an audio clip to begin.");
+    assert_eq!(
+        state.status,
+        "Upload an audio clip or record system audio to begin."
+    );
     events.send(&mut state, AudioCopyEvent::Play(source, 0));
     assert!(state.status.contains("Bass"));
     events.send(&mut state, AudioCopyEvent::StopPlayback);
