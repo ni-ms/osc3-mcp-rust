@@ -109,7 +109,14 @@ fn nondefault_v2_fixture_preserves_flat_names_and_host_gestures() {
     expected.extend(effect_names());
     // Non-FX params added after the historical fixture keep default values.
     expected.extend(["unison_spread1", "unison_spread2", "unison_spread3"]);
-    expected.extend(["name", "schema_version"]);
+    expected.extend([
+        "name",
+        "schema_version",
+        "tags",
+        "category",
+        "favorite",
+        "provenance",
+    ]);
     expected.sort_unstable();
     assert_eq!(names, expected);
     assert_gesture_fixture("pluck", &preset);

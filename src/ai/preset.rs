@@ -10,6 +10,7 @@ use crate::parameter_access::{ParameterId, ParameterValue, ParameterWrite};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use vizia_plug::vizia::prelude::Data;
 #[cfg(test)]
 use vizia_plug::widgets::RawParamEvent;
 
@@ -84,6 +85,37 @@ fn d_fx_rev_mix() -> f32 {
     0.3
 }
 
+/// Where a preset came from. Stored as a backward-compatible JSON string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Data)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetProvenance {
+    #[default]
+    User,
+    Factory,
+    AiGenerated,
+    AudioCopy,
+}
+
+impl PresetProvenance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::User => "User",
+            Self::Factory => "Factory",
+            Self::AiGenerated => "AI",
+            Self::AudioCopy => "Audio Copy",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Factory => "factory",
+            Self::AiGenerated => "ai_generated",
+            Self::AudioCopy => "audio_copy",
+        }
+    }
+}
+
 /// A complete, serializable snapshot of the synth's parameters.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PresetData {
@@ -91,6 +123,18 @@ pub struct PresetData {
     pub name: String,
     #[serde(default)]
     pub schema_version: u32,
+    /// Optional tags for browser filtering (e.g. "bass", "pad").
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Optional category for browser grouping (e.g. "Bass", "Lead").
+    #[serde(default)]
+    pub category: String,
+    /// User-marked favorite.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Origin of the preset.
+    #[serde(default)]
+    pub provenance: PresetProvenance,
 
     // --- Oscillator 1 ---
     pub waveform1: String,
@@ -219,6 +263,10 @@ macro_rules! preset_adapter {
                 Self {
                     name: String::new(),
                     schema_version: SCHEMA_VERSION,
+                    tags: Vec::new(),
+                    category: String::new(),
+                    favorite: false,
+                    provenance: PresetProvenance::User,
                     $($field: preset_adapter!(@read $kind p, ParameterId::$id),)+
                 }
             }
@@ -463,6 +511,232 @@ pub(crate) fn list_in(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Lightweight metadata for the preset browser.
+#[derive(Clone, Debug, PartialEq, Eq, Data)]
+pub struct PresetEntry {
+    pub name: String,
+    pub tags: Vec<String>,
+    pub category: String,
+    pub favorite: bool,
+    pub provenance: PresetProvenance,
+    /// For user presets, the on-disk JSON file. None for embedded factory presets.
+    pub path: Option<PathBuf>,
+    /// Stable id used for favorites/selection (name for user, "factory:<name>" for factory).
+    pub id: String,
+}
+
+impl PresetEntry {
+    pub fn is_factory(&self) -> bool {
+        self.provenance == PresetProvenance::Factory
+    }
+
+    pub fn matches_query(&self, query: &str) -> bool {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        if self.name.to_lowercase().contains(&q) {
+            return true;
+        }
+        if self.category.to_lowercase().contains(&q) {
+            return true;
+        }
+        self.tags.iter().any(|t| t.to_lowercase().contains(&q))
+    }
+}
+
+fn read_entry(path: &Path) -> Option<PresetEntry> {
+    let file = std::fs::File::open(path).ok()?;
+    let text = read_preset_text(file, path).ok()?;
+    let data: PresetData = serde_json::from_str(&text).ok()?;
+    let name = if data.name.trim().is_empty() {
+        path.file_stem()?.to_string_lossy().to_string()
+    } else {
+        data.name.clone()
+    };
+    Some(PresetEntry {
+        id: name.clone(),
+        name,
+        tags: data.tags,
+        category: data.category,
+        favorite: data.favorite,
+        provenance: data.provenance,
+        path: Some(path.to_path_buf()),
+    })
+}
+
+/// Scan user presets from `dir` for the browser. File I/O; call off the audio thread.
+pub fn list_entries_in(dir: &Path) -> Vec<PresetEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PresetEntry> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some(FAVORITES_FILE))
+        .filter_map(|p| read_entry(&p))
+        .collect();
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+const FAVORITES_FILE: &str = "_favorites.json";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct FavoritesStore {
+    #[serde(default)]
+    factory: Vec<String>,
+}
+
+fn favorites_path(dir: &Path) -> PathBuf {
+    dir.join(FAVORITES_FILE)
+}
+
+fn load_favorites_store(dir: &Path) -> FavoritesStore {
+    let path = favorites_path(dir);
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return FavoritesStore::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn save_favorites_store(dir: &Path, store: &FavoritesStore) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create presets dir: {e}"))?;
+    let json = serde_json::to_string_pretty(store).map_err(|e| format!("serialize: {e}"))?;
+    std::fs::write(favorites_path(dir), json).map_err(|e| format!("write favorites: {e}"))
+}
+
+/// Embedded factory presets (name, json).
+const FACTORY_PRESETS: &[(&str, &str)] = &[
+    ("Init Pad", include_str!("../presets/factory/init_pad.json")),
+    (
+        "Bright Pluck",
+        include_str!("../presets/factory/bright_pluck.json"),
+    ),
+    ("Sub Bass", include_str!("../presets/factory/sub_bass.json")),
+    (
+        "Airy Keys",
+        include_str!("../presets/factory/airy_keys.json"),
+    ),
+];
+
+/// Load embedded factory presets. No file I/O.
+pub fn factory_entries() -> Vec<(PresetEntry, PresetData)> {
+    FACTORY_PRESETS
+        .iter()
+        .filter_map(|(name, json)| {
+            let mut data: PresetData = serde_json::from_str(json).ok()?;
+            if data.name.trim().is_empty() {
+                data.name = (*name).to_string();
+            }
+            data.provenance = PresetProvenance::Factory;
+            let entry = PresetEntry {
+                id: format!("factory:{}", data.name),
+                name: data.name.clone(),
+                tags: data.tags.clone(),
+                category: data.category.clone(),
+                favorite: false,
+                provenance: PresetProvenance::Factory,
+                path: None,
+            };
+            Some((entry, data))
+        })
+        .collect()
+}
+
+/// List factory + user presets for the browser. File I/O; call off the audio thread.
+pub fn list_browser_entries_in(dir: &Path) -> Vec<PresetEntry> {
+    let fav = load_favorites_store(dir);
+    let mut out: Vec<PresetEntry> = factory_entries()
+        .into_iter()
+        .map(|(mut e, _)| {
+            e.favorite = fav.factory.iter().any(|n| n == &e.name);
+            e
+        })
+        .collect();
+    out.extend(list_entries_in(dir));
+    out.sort_by(|a, b| {
+        b.favorite
+            .cmp(&a.favorite)
+            .then_with(|| a.provenance.key().cmp(b.provenance.key()))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+/// Load a preset by browser entry. File I/O for user presets; none for factory.
+pub fn load_entry(entry: &PresetEntry, dir: &Path) -> Result<PresetData, String> {
+    if entry.is_factory() {
+        let (_, data) = factory_entries()
+            .into_iter()
+            .find(|(e, _)| e.name == entry.name)
+            .ok_or_else(|| format!("unknown factory preset '{}'", entry.name))?;
+        return Ok(data);
+    }
+    if let Some(path) = &entry.path {
+        let file =
+            std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let text = read_preset_text(file, path)?;
+        let data: PresetData =
+            serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+        data.writes(&SineParams::default())?;
+        return Ok(data);
+    }
+    load_in(dir, &entry.name)
+}
+
+/// Toggle favorite state. File I/O; call off the audio thread.
+pub fn set_favorite_in(dir: &Path, entry: &PresetEntry, favorite: bool) -> Result<(), String> {
+    if entry.is_factory() {
+        let mut store = load_favorites_store(dir);
+        store.factory.retain(|n| n != &entry.name);
+        if favorite {
+            store.factory.push(entry.name.clone());
+            store.factory.sort();
+            store.factory.dedup();
+        }
+        return save_favorites_store(dir, &store);
+    }
+    let path = entry
+        .path
+        .clone()
+        .unwrap_or_else(|| dir.join(format!("{}.json", sanitize(&entry.name))));
+    let file = std::fs::File::open(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = read_preset_text(file, &path)?;
+    let mut data: PresetData =
+        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    data.favorite = favorite;
+    let json = serde_json::to_string_pretty(&data).map_err(|e| format!("serialize: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Save a preset with explicit metadata. File I/O; call off the audio thread.
+pub fn save_with_meta_in(
+    dir: &Path,
+    p: &SineParams,
+    name: &str,
+    tags: Vec<String>,
+    category: String,
+    provenance: PresetProvenance,
+) -> Result<PathBuf, String> {
+    let mut data = PresetData::capture(p);
+    data.name = name.to_string();
+    data.tags = tags;
+    data.category = category;
+    data.provenance = provenance;
+    data.favorite = false;
+    // Preserve existing favorite if overwriting.
+    let path = dir.join(format!("{}.json", sanitize(name)));
+    if let Ok(file) = std::fs::File::open(&path)
+        && let Ok(text) = read_preset_text(file, &path)
+        && let Ok(existing) = serde_json::from_str::<PresetData>(&text)
+    {
+        data.favorite = existing.favorite;
+    }
+    save_snapshot_in(dir, &data)
 }
 
 #[cfg(test)]

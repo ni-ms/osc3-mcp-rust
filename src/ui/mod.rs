@@ -14,6 +14,7 @@ mod graph;
 pub(crate) mod keyboard;
 pub mod knob;
 pub mod meter;
+pub mod preset_browser;
 pub mod settings;
 mod slider;
 pub mod tab_switcher;

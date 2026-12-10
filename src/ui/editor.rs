@@ -561,6 +561,7 @@ pub(crate) fn create(
         crate::ai::chat_ui::ChatState::new(params.clone(), services.clone()).build(cx);
         crate::audio_copy::ui::AudioCopyState::new(params.clone(), preview.clone(), services)
             .build(cx);
+        crate::ui::preset_browser::PresetBrowserState::new(params.clone()).build(cx);
         let meter = peak.clone();
         let audition_note = audition_note.clone();
 
@@ -568,6 +569,7 @@ pub(crate) fn create(
             let main_tabs = vec![
                 TabDefinition::new("synth", "Synth").with_width(86.0),
                 TabDefinition::new("effects", "Effects").with_width(86.0),
+                TabDefinition::new("presets", "Presets").with_width(86.0),
                 TabDefinition::new("ai", "AI Assist").with_width(86.0),
                 TabDefinition::new("audio_copy", "Audio Copy").with_width(86.0),
             ];
@@ -613,6 +615,9 @@ pub(crate) fn create(
                     }
                     "effects" => {
                         effects_panel(cx);
+                    }
+                    "presets" => {
+                        crate::ui::preset_browser::preset_browser_panel(cx);
                     }
                     "ai" => {
                         crate::ai::chat_ui::chat_panel(cx);
@@ -705,13 +710,13 @@ mod tests {
             EventManager::new().flush_events(backend.context(), |_| {});
         };
         select(&mut backend, cards[1], "unison");
-        assert_eq!(count(&mut backend, "slider-row"), 14);
+        assert_eq!(count(&mut backend, "slider-row"), 15);
         let cards = EventContext::new(backend.context()).get_entities_by_class("glass-card");
         for card in cards {
             select(&mut backend, card, "filter_env");
         }
         assert_eq!(count(&mut backend, "knob-stack"), 8);
-        assert_eq!(count(&mut backend, "slider-row"), 14);
+        assert_eq!(count(&mut backend, "slider-row"), 15);
     }
 
     #[test]

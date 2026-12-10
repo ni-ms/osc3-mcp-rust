@@ -335,7 +335,14 @@ fn original_flat_fields_remain_complete_and_distinct() {
     let mut expected: HashSet<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
     expected.extend(crate::ai::compatibility_tests::effect_names());
     expected.extend(["unison_spread1", "unison_spread2", "unison_spread3"]);
-    expected.extend(["name", "schema_version"]);
+    expected.extend([
+        "name",
+        "schema_version",
+        "tags",
+        "category",
+        "favorite",
+        "provenance",
+    ]);
     assert_eq!(actual, expected);
     assert_eq!(serialized["schema_version"], 2);
     assert_eq!(serialized["name"], "");

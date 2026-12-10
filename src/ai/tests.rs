@@ -27,7 +27,16 @@ fn every_preset_parameter_resolves_to_one_distinct_host_gesture() {
     let state = bridge::read_state(&p);
     let mut pointers = std::collections::HashSet::new();
     for (name, value) in state.as_object().unwrap() {
-        if ["name", "schema_version"].contains(&name.as_str()) {
+        if [
+            "name",
+            "schema_version",
+            "tags",
+            "category",
+            "favorite",
+            "provenance",
+        ]
+        .contains(&name.as_str())
+        {
             continue;
         }
         let mut events = vec![];
@@ -104,7 +113,16 @@ fn preset_apply_matches_individual_bridge_writes() {
     }
     let state = serde_json::to_value(preset).unwrap();
     for (name, value) in state.as_object().unwrap() {
-        if ["name", "schema_version"].contains(&name.as_str()) {
+        if [
+            "name",
+            "schema_version",
+            "tags",
+            "category",
+            "favorite",
+            "provenance",
+        ]
+        .contains(&name.as_str())
+        {
             continue;
         }
         let mut single = vec![];

@@ -24,7 +24,7 @@ fn tool_parameter_metadata_matches_saved_names_and_host_ranges() {
     let parameter_names = function["parameters"]["properties"]["parameter"]["enum"]
         .as_array()
         .unwrap();
-    assert_eq!(parameter_names.len(), 63);
+    assert_eq!(parameter_names.len(), 67);
     let advertised_names: BTreeSet<_> = parameter_names
         .iter()
         .map(|name| name.as_str().unwrap())
