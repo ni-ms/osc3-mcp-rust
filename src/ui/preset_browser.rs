@@ -465,5 +465,8 @@ pub fn preset_browser_panel(cx: &mut Context) {
     .class("glass-card")
     .class("browser-root")
     .gap(Pixels(8.0))
-    .height(Stretch(1.0));
+    .width(Stretch(1.0))
+    .height(Stretch(1.0))
+    .min_width(Pixels(0.0))
+    .min_height(Pixels(0.0));
 }

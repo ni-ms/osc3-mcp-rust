@@ -20,25 +20,25 @@ pub const CHAT_STYLES: &str = r#"
         min-width: 0px;
         min-height: 0px;
         padding: 12px;
-        gap: 10px;
+        gap: 8px;
         background-color: #eeeafa;
-        width: 1s;
-        height: 1s;
     }
     .chat-header {
-        height: 26px;
+        height: 28px;
         gap: 8px;
         alignment: center;
+        min-width: 0px;
     }
     .chat-title {
         color: #261d40;
         font-size: 12px;
         font-weight: 700;
         width: 1s;
+        min-width: 0px;
         alignment: left;
     }
     .chat-iconbtn {
-        width: 28px;
+        width: 52px;
         height: 26px;
         background-color: #e1dcf4;
         border: 1px solid #b6accf;
@@ -46,15 +46,27 @@ pub const CHAT_STYLES: &str = r#"
         color: #514664;
         alignment: center;
     }
-    .chat-iconbtn:hover { border-color: #6241b8; }
+    .chat-iconbtn:hover { border-color: #6241b8; color: #261d40; }
     .chat-transcript {
+        width: 1s;
         height: 1s;
+        min-width: 0px;
+        min-height: 0px;
         background-color: #faf8ff;
         border: 1px solid #b6accf;
-        corner-radius: 6px;
+        corner-radius: 8px;
         padding: 8px;
     }
-    .chat-msg { gap: 2px; padding-bottom: 8px; }
+    .chat-msg {
+        width: 1s;
+        min-width: 0px;
+        gap: 3px;
+        padding: 8px;
+        margin-bottom: 8px;
+        background-color: #f0ecfb;
+        border: 1px solid #ddd6ef;
+        corner-radius: 8px;
+    }
     .chat-role {
         font-size: 9px;
         font-weight: 700;
@@ -65,48 +77,74 @@ pub const CHAT_STYLES: &str = r#"
         color: #261d40;
         font-size: 11px;
         line-height: 1.4;
+        width: 1s;
+        min-width: 0px;
+        text-wrap: wrap;
     }
     .chat-status {
         color: #514664;
         font-size: 10px;
-        height: 14px;
+        min-height: 14px;
+        width: 1s;
+        min-width: 0px;
         alignment: left;
+        text-wrap: wrap;
     }
-    .chat-inputrow { height: 28px; gap: 8px; }
+    .chat-inputrow {
+        height: 30px;
+        gap: 8px;
+        width: 1s;
+        min-width: 0px;
+        alignment: center;
+    }
     .chat-input {
         background-color: #faf8ff;
         border: 1px solid #b6accf;
-        corner-radius: 4px;
+        corner-radius: 6px;
         color: #261d40;
         font-size: 11px;
-        height: 28px;
+        height: 30px;
+        min-width: 0px;
         padding-left: 8px;
+        padding-right: 8px;
     }
     .chat-input:focus-visible { border-color: #6241b8; }
     .chat-send {
-        height: 28px;
+        height: 30px;
+        min-width: 64px;
         background-color: #6241b8;
-        corner-radius: 4px;
+        corner-radius: 6px;
         color: #ffffff;
         font-size: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
         alignment: center;
     }
     .chat-send:hover { background-color: #5232a4; }
     .chat-stop {
-        height: 28px;
+        height: 30px;
+        min-width: 64px;
         background-color: #f9d9df;
         border: 1px solid #F43F5E;
-        corner-radius: 4px;
+        corner-radius: 6px;
         color: #702639;
         font-size: 11px;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
         alignment: center;
     }
     .chat-stop:hover { background-color: #F43F5E; color: #eeeafa; }
-    .chip-row { height: 28px; gap: 6px; }
+    .chip-row {
+        width: 1s;
+        min-width: 0px;
+        gap: 6px;
+        alignment: left;
+    }
+    .chip-scroll {
+        width: 1s;
+        min-width: 0px;
+        height: 30px;
+    }
     .prompt-chip {
         height: 24px;
         background-color: #e8e2f8;
@@ -119,7 +157,33 @@ pub const CHAT_STYLES: &str = r#"
         alignment: center;
     }
     .prompt-chip:hover { border-color: #6241b8; color: #261d40; }
-    .action-row { height: 26px; gap: 6px; }
+    .action-toolbar {
+        width: 1s;
+        min-width: 0px;
+        gap: 6px;
+        alignment: center;
+    }
+    .action-scroll {
+        width: 1s;
+        min-width: 0px;
+        height: 30px;
+    }
+    .action-row {
+        min-width: 0px;
+        gap: 6px;
+        alignment: center;
+        height: 28px;
+    }
+    .action-group {
+        gap: 4px;
+        alignment: center;
+        min-width: 0px;
+    }
+    .action-sep {
+        width: 1px;
+        height: 18px;
+        background-color: #cfc6e4;
+    }
     .action-btn {
         height: 24px;
         background-color: #e1dcf4;
@@ -131,12 +195,18 @@ pub const CHAT_STYLES: &str = r#"
         padding-right: 8px;
         alignment: center;
     }
-    .action-btn:hover { border-color: #6241b8; }
+    .action-btn:hover { border-color: #6241b8; color: #261d40; }
+    .action-btn.primary {
+        background-color: #ece7fb;
+    }
     .locks-line {
         color: #7a3d52;
         font-size: 9px;
-        height: 14px;
+        min-height: 14px;
+        width: 1s;
+        min-width: 0px;
         alignment: left;
+        text-wrap: wrap;
     }
 "#;
 
@@ -489,60 +559,98 @@ pub fn chat_panel(cx: &mut Context) {
             Button::new(cx, |cx| Label::new(cx, "Clear"))
                 .on_press(|cx| cx.emit(ChatEvent::Clear))
                 .class("chat-iconbtn")
-                .width(Pixels(44.0));
+                .width(Pixels(52.0));
         })
         .class("chat-header");
 
-        // Prompt chips
-        HStack::new(cx, |cx| {
-            for (label, prompt) in [
-                (
-                    "Warmer",
-                    "Make the sound warmer and softer without changing the overall level too much.",
-                ),
-                ("Brighter", "Make the sound brighter and more present."),
-                ("Wider", "Make the sound wider and more spacious."),
-                ("More punch", "Make the sound more punchy and percussive."),
-                ("Darker pad", "Turn this into a darker, slower pad."),
-            ] {
-                let prompt = prompt.to_string();
-                Button::new(cx, move |cx| Label::new(cx, label))
-                    .on_press(move |cx| cx.emit(ChatEvent::PromptChip(prompt.clone())))
-                    .class("prompt-chip");
-            }
+        // Prompt chips (scroll horizontally when space is tight).
+        ScrollView::new(cx, |cx| {
+            HStack::new(cx, |cx| {
+                for (label, prompt) in [
+                    (
+                        "Warmer",
+                        "Make the sound warmer and softer without changing the overall level too much.",
+                    ),
+                    ("Brighter", "Make the sound brighter and more present."),
+                    ("Wider", "Make the sound wider and more spacious."),
+                    ("More punch", "Make the sound more punchy and percussive."),
+                    ("Darker pad", "Turn this into a darker, slower pad."),
+                ] {
+                    let prompt = prompt.to_string();
+                    Button::new(cx, move |cx| Label::new(cx, label))
+                        .on_press(move |cx| cx.emit(ChatEvent::PromptChip(prompt.clone())))
+                        .class("prompt-chip");
+                }
+            })
+            .class("chip-row")
+            .height(Pixels(28.0))
+            .width(Auto)
+            .min_width(Pixels(0.0));
         })
-        .class("chip-row");
+        .class("chip-scroll")
+        .height(Pixels(30.0))
+        .width(Stretch(1.0))
+        .min_width(Pixels(0.0));
 
-        // Edit controls: undo / A-B / locks
-        HStack::new(cx, |cx| {
-            Button::new(cx, |cx| Label::new(cx, "Undo"))
-                .on_press(|cx| cx.emit(ChatEvent::Undo))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "Save A"))
-                .on_press(|cx| cx.emit(ChatEvent::SnapshotA))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "Save B"))
-                .on_press(|cx| cx.emit(ChatEvent::SnapshotB))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "A"))
-                .on_press(|cx| cx.emit(ChatEvent::RestoreA))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "B"))
-                .on_press(|cx| cx.emit(ChatEvent::RestoreB))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "Lock changed"))
-                .on_press(|cx| cx.emit(ChatEvent::LockChanged))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "Lock name"))
-                .on_press(|cx| cx.emit(ChatEvent::LockInput))
-                .class("action-btn");
-            Button::new(cx, |cx| Label::new(cx, "Unlock all"))
-                .on_press(|cx| cx.emit(ChatEvent::UnlockAll))
-                .class("action-btn");
+        // Compact toolbar: undo / A-B snapshots / locks in one row.
+        ScrollView::new(cx, |cx| {
+            HStack::new(cx, |cx| {
+                HStack::new(cx, |cx| {
+                    Button::new(cx, |cx| Label::new(cx, "Undo"))
+                        .on_press(|cx| cx.emit(ChatEvent::Undo))
+                        .class("action-btn")
+                        .class("primary");
+                })
+                .class("action-group")
+                .width(Auto);
+
+                Element::new(cx).class("action-sep");
+
+                HStack::new(cx, |cx| {
+                    Button::new(cx, |cx| Label::new(cx, "Save A"))
+                        .on_press(|cx| cx.emit(ChatEvent::SnapshotA))
+                        .class("action-btn");
+                    Button::new(cx, |cx| Label::new(cx, "Save B"))
+                        .on_press(|cx| cx.emit(ChatEvent::SnapshotB))
+                        .class("action-btn");
+                    Button::new(cx, |cx| Label::new(cx, "A"))
+                        .on_press(|cx| cx.emit(ChatEvent::RestoreA))
+                        .class("action-btn");
+                    Button::new(cx, |cx| Label::new(cx, "B"))
+                        .on_press(|cx| cx.emit(ChatEvent::RestoreB))
+                        .class("action-btn");
+                })
+                .class("action-group")
+                .width(Auto);
+
+                Element::new(cx).class("action-sep");
+
+                HStack::new(cx, |cx| {
+                    Button::new(cx, |cx| Label::new(cx, "Lock changed"))
+                        .on_press(|cx| cx.emit(ChatEvent::LockChanged))
+                        .class("action-btn");
+                    Button::new(cx, |cx| Label::new(cx, "Lock name"))
+                        .on_press(|cx| cx.emit(ChatEvent::LockInput))
+                        .class("action-btn");
+                    Button::new(cx, |cx| Label::new(cx, "Unlock all"))
+                        .on_press(|cx| cx.emit(ChatEvent::UnlockAll))
+                        .class("action-btn");
+                })
+                .class("action-group")
+                .width(Auto);
+            })
+            .class("action-row")
+            .width(Auto)
+            .min_width(Pixels(0.0));
         })
-        .class("action-row");
+        .class("action-scroll")
+        .height(Pixels(30.0))
+        .width(Stretch(1.0))
+        .min_width(Pixels(0.0));
 
-        Label::new(cx, ChatState::lock_status).class("locks-line");
+        Label::new(cx, ChatState::lock_status)
+            .class("locks-line")
+            .width(Stretch(1.0));
 
         let transcript = ScrollView::new(cx, |cx| {
             List::new(cx, ChatState::messages, |cx, _, item| {
@@ -550,12 +658,21 @@ pub fn chat_panel(cx: &mut Context) {
                     Label::new(cx, item.map(|m| role_label(m.role).to_string())).class("chat-role");
                     Label::new(cx, item.map(|m| m.text.clone()))
                         .class("chat-text")
-                        .width(Stretch(1.0));
+                        .width(Stretch(1.0))
+                        .min_width(Pixels(0.0));
                 })
-                .class("chat-msg");
-            });
+                .class("chat-msg")
+                .width(Stretch(1.0))
+                .min_width(Pixels(0.0));
+            })
+            .width(Stretch(1.0))
+            .min_width(Pixels(0.0));
         })
         .class("chat-transcript")
+        .width(Stretch(1.0))
+        .height(Stretch(1.0))
+        .min_width(Pixels(0.0))
+        .min_height(Pixels(0.0))
         .entity();
 
         // Auto-scroll the transcript to the newest message. Each `Send`,
@@ -567,12 +684,15 @@ pub fn chat_panel(cx: &mut Context) {
             cx.emit_to(transcript, ScrollEvent::SetY(1.0));
         });
 
-        Label::new(cx, ChatState::status).class("chat-status");
+        Label::new(cx, ChatState::status)
+            .class("chat-status")
+            .width(Stretch(1.0));
 
         HStack::new(cx, |cx| {
             Textbox::new(cx, ChatState::input)
                 .class("chat-input")
                 .width(Stretch(1.0))
+                .min_width(Pixels(0.0))
                 .on_edit(|cx, text| cx.emit(ChatEvent::EditInput(text)))
                 .on_submit(|cx, _, _| cx.emit(ChatEvent::Send));
             Binding::new(cx, ChatState::sending, |cx, sending| {
@@ -591,7 +711,9 @@ pub fn chat_panel(cx: &mut Context) {
     })
     .class("chat-root")
     .width(Stretch(1.0))
-    .height(Stretch(1.0));
+    .height(Stretch(1.0))
+    .min_width(Pixels(0.0))
+    .min_height(Pixels(0.0));
 }
 
 #[cfg(test)]

@@ -567,19 +567,19 @@ pub(crate) fn create(
 
         VStack::new(cx, move |cx| {
             let main_tabs = vec![
-                TabDefinition::new("synth", "Synth").with_width(86.0),
-                TabDefinition::new("effects", "Effects").with_width(86.0),
-                TabDefinition::new("presets", "Presets").with_width(86.0),
-                TabDefinition::new("ai", "AI Assist").with_width(86.0),
-                TabDefinition::new("audio_copy", "Audio Copy").with_width(86.0),
+                TabDefinition::new("synth", "Synth").with_flex(),
+                TabDefinition::new("effects", "Effects").with_flex(),
+                TabDefinition::new("presets", "Presets").with_flex(),
+                TabDefinition::new("ai", "AI Assist").with_flex(),
+                TabDefinition::new("audio_copy", "Audio Copy").with_flex(),
             ];
 
             super::tab_switcher::TabSwitcherData::new(main_tabs).build(cx);
             HStack::new(cx, move |cx| {
                 Label::new(cx, "ToneMorph").class("app-title");
-                Element::new(cx).width(Stretch(1.0));
+                Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
                 TabSwitcher::bar(cx);
-                Element::new(cx).width(Stretch(1.0));
+                Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
                 VStack::new(cx, move |cx| {
                     Label::new(cx, "OUTPUT").class("meter-caption");
                     VStack::new(cx, |cx| {
@@ -601,7 +601,8 @@ pub(crate) fn create(
             .padding_left(Pixels(18.0))
             .padding_right(Pixels(18.0))
             .alignment(Alignment::Center)
-            .gap(Pixels(10.0));
+            .gap(Pixels(10.0))
+            .min_width(Pixels(0.0));
 
             TabSwitcher::content(cx, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
@@ -611,7 +612,8 @@ pub(crate) fn create(
                             filter_panel(cx);
                             envelope_panel(cx);
                         })
-                        .gap(Pixels(10.0));
+                        .gap(Pixels(10.0))
+                        .min_width(Pixels(0.0));
                     }
                     "effects" => {
                         effects_panel(cx);
@@ -629,10 +631,10 @@ pub(crate) fn create(
                 })
                 .width(Stretch(1.0))
                 .height(Stretch(1.0))
+                .min_width(Pixels(0.0))
+                .min_height(Pixels(0.0))
                 .gap(Pixels(8.0))
-                .padding(Pixels(10.0))
-                .width(Stretch(1.0))
-                .height(Stretch(1.0));
+                .padding(Pixels(10.0));
             });
 
             VStack::new(cx, |cx| {

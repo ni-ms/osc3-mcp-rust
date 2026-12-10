@@ -1,7 +1,10 @@
 .root {
+    min-width: 0px;
+    min-height: 0px;
     background-color: #cdc9f2;
     background-image: linear-gradient(125deg, #d5cef6 0%, #c0c9fa 24%, #eed3ee 43%, #b9def6 67%, #cdc3f2 85%, #dfdcfa 100%);
 }
+.header { min-width: 0px; }
 .glass-card {
     background-color: rgba(245, 244, 255, 0.48);
     background-image: linear-gradient(150deg, rgba(255,255,255,0.48), rgba(220,216,255,0.22));
@@ -22,17 +25,37 @@
 .glass-card .dropdown-list { background-color: #efedfc; }
 .glass-card .dropdown-option:hover { background-color: #d4cafa; }
 
-.app-title { color: #241747; font-size: 25px; font-weight: 800; width: auto; }
+.app-title {
+    color: #241747;
+    font-size: 25px;
+    font-weight: 800;
+    width: auto;
+    min-width: 0px;
+    text-wrap: nowrap;
+}
 .header .tabbar {
-    /* Five equal 86px tabs + 4 gaps + 2x4px padding. */
-    width: 454px;
-    background-color: rgba(250,248,255,0.65);
-    border: 1px solid white;
+    width: 1s;
+    max-width: 560px;
+    min-width: 0px;
+    background-color: rgba(250,248,255,0.72);
+    border: 1px solid rgba(255,255,255,0.95);
     corner-radius: 16px;
     padding: 4px;
+    alignment: center;
 }
-.header button.tab { color: #332653; corner-radius: 12px; }
-.header button.tab.active { background-color: #6945be; color: white; }
+.header .tabbar-inner { gap: 4px; width: 1s; min-width: 0px; }
+.header button.tab {
+    color: #332653;
+    corner-radius: 12px;
+    min-width: 0px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.header button.tab.active {
+    background-color: #6945be;
+    color: white;
+    box-shadow: 0 1px 4px rgba(57, 33, 112, 0.28);
+}
 .header button.tab:hover { background-color: #ddd3f5; color: #241747; }
 .meter-stack { width: auto; alignment: center; gap: 3px; }
 .meter-caption, .audition-hint { color: #554768; font-size: 10px; }
@@ -71,7 +94,7 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
 .glass-card label.fx-toggle.on:hover { background-color: #7d5fd4; }
 
 /* Preset browser */
-.browser-root { padding: 12px; }
+.browser-root { padding: 12px; min-width: 0px; min-height: 0px; }
 .browser-search {
     background-color: rgba(255,255,255,0.72);
     border: 1px solid #ffffff;
@@ -79,6 +102,7 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
     padding-left: 10px;
     padding-right: 10px;
     height: 28px;
+    min-width: 0px;
     color: #25204e;
     font-size: 11px;
 }
@@ -96,7 +120,8 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
     background-color: rgba(255,255,255,0.35);
     border: 1px solid rgba(255,255,255,0.8);
     corner-radius: 10px;
-    min-height: 180px;
+    min-height: 120px;
+    min-width: 0px;
 }
 .browser-row-wrap {
     background-color: rgba(250,248,255,0.55);
@@ -104,11 +129,12 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
     corner-radius: 8px;
     padding-left: 4px;
     padding-right: 8px;
+    min-width: 0px;
 }
 .browser-row-wrap:hover { background-color: rgba(223,216,250,0.75); }
-.browser-row { background-color: transparent; border-width: 0px; height: 28px; }
-.browser-row label { color: #25204e; font-size: 11px; }
-.browser-name { font-weight: 700; color: #20144c; }
+.browser-row { background-color: transparent; border-width: 0px; height: 28px; min-width: 0px; }
+.browser-row label { color: #25204e; font-size: 11px; min-width: 0px; }
+.browser-name { font-weight: 700; color: #20144c; min-width: 0px; overflow: hidden; text-wrap: nowrap; }
 .browser-meta, .browser-tags, .browser-prov { color: #554768; font-size: 10px; }
 .browser-prov {
     background-color: rgba(210, 202, 245, 0.8);
@@ -119,4 +145,4 @@ button.dropdown-option:hover { background-color: #d7cdf3; }
 .browser-fav-btn { background-color: transparent; border-width: 0px; }
 .browser-fav { color: #8a6a1f; font-size: 14px; }
 .browser-empty { color: #554768; font-size: 11px; padding: 10px; }
-.browser-status { color: #554768; font-size: 10px; height: 16px; }
+.browser-status { color: #554768; font-size: 10px; min-height: 16px; min-width: 0px; }

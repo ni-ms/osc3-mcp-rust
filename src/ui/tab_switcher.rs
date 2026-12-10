@@ -7,8 +7,9 @@ pub const TABSWITCHER_THEME: &str = r#"
   border-color: #293346;
   padding: 6px;
   alignment: left;
+  min-width: 0px;
 }
-.tabbar-inner { gap: 4px; alignment: left; }
+.tabbar-inner { gap: 4px; alignment: left; width: 1s; min-width: 0px; }
 button.tab {
   background-color: transparent;
   color: #94A3B8;
@@ -19,9 +20,17 @@ button.tab {
   font-size: 11px;
   font-weight: 600;
   alignment: center;
+  min-width: 0px;
   transition: background-color 120ms, color 120ms;
 }
-button.tab .tab-label { width: 1s; text-align: center; alignment: center; }
+button.tab .tab-label {
+  width: 1s;
+  min-width: 0px;
+  text-align: center;
+  alignment: center;
+  overflow: hidden;
+  text-wrap: nowrap;
+}
 button.tab:hover { background-color: #1C2738; color: #F8FAFC; }
 button.tab.active { background-color: #2C355A; color: #C7D2FE; }
 "#;
@@ -31,6 +40,7 @@ pub struct TabDefinition {
     pub id: String,
     pub label: String,
     pub width: Option<f32>,
+    pub flex: bool,
 }
 
 impl TabDefinition {
@@ -39,11 +49,17 @@ impl TabDefinition {
             id: id.into(),
             label: label.into(),
             width: None,
+            flex: false,
         }
     }
 
     pub fn with_width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    pub fn with_flex(mut self) -> Self {
+        self.flex = true;
         self
     }
 }
@@ -154,7 +170,9 @@ impl TabSwitcher {
                 })
                 .class("tabcontent")
                 .width(Stretch(1.0))
-                .height(Stretch(1.0));
+                .height(Stretch(1.0))
+                .min_width(Pixels(0.0))
+                .min_height(Pixels(0.0));
             },
         );
     }
@@ -162,13 +180,19 @@ impl TabSwitcher {
     fn tab_button(cx: &mut Context, tab: TabDefinition, is_active: bool) -> Handle<'_, impl View> {
         let tab_id_for_press = tab.id.clone();
         let width = tab.width.unwrap_or(120.0);
+        let flex = tab.flex;
 
         let mut handle = Button::new(cx, |cx| Label::new(cx, &tab.label).class("tab-label"))
             .class("tab")
-            .width(Pixels(width))
             .height(Stretch(1.0))
             .cursor(CursorIcon::Hand)
             .on_press(move |cx| cx.emit(TabSwitcherEvent::SetActiveTab(tab_id_for_press.clone())));
+
+        handle = if flex {
+            handle.width(Stretch(1.0)).min_width(Pixels(0.0))
+        } else {
+            handle.width(Pixels(width))
+        };
 
         if is_active {
             handle = handle.class("active");
