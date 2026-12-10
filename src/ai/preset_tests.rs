@@ -4,7 +4,7 @@ use nice_plug::prelude::Params;
 
 // The historical preset application order is an independent contract, rather
 // than an expected value constructed from the new parameter catalog.
-const PRESET_HOST_ORDER: [&str; 63] = [
+const PRESET_HOST_ORDER: [&str; 67] = [
     "osc1_waveform",
     "osc1_freq",
     "osc1_detune",
@@ -15,6 +15,7 @@ const PRESET_HOST_ORDER: [&str; 63] = [
     "osc1_unison_detune",
     "osc1_unison_blend",
     "osc1_unison_volume",
+    "osc1_unison_spread",
     "osc2_waveform",
     "osc2_freq",
     "osc2_detune",
@@ -25,6 +26,7 @@ const PRESET_HOST_ORDER: [&str; 63] = [
     "osc2_unison_detune",
     "osc2_unison_blend",
     "osc2_unison_volume",
+    "osc2_unison_spread",
     "osc3_waveform",
     "osc3_freq",
     "osc3_detune",
@@ -35,6 +37,7 @@ const PRESET_HOST_ORDER: [&str; 63] = [
     "osc3_unison_detune",
     "osc3_unison_blend",
     "osc3_unison_volume",
+    "osc3_unison_spread",
     "filter_mode",
     "filter_cutoff",
     "filter_resonance",
@@ -64,6 +67,7 @@ const PRESET_HOST_ORDER: [&str; 63] = [
     "fx_dly_time",
     "fx_dly_fb",
     "fx_dly_mix",
+    "fx_dly_pingpong",
     "fx_rev_on",
     "fx_rev_size",
     "fx_rev_damp",
@@ -71,7 +75,7 @@ const PRESET_HOST_ORDER: [&str; 63] = [
 ];
 
 fn gesture_trace(params: &SineParams, events: &[RawParamEvent]) -> Vec<(String, f32)> {
-    assert_eq!(events.len(), 63 * 3);
+    assert_eq!(events.len(), 67 * 3);
     let ids = params.param_map();
     events
         .as_chunks::<3>()

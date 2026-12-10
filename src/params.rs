@@ -59,6 +59,9 @@ pub struct OscillatorParams {
     pub unison_blend: FloatParam,
     #[id = "unison_volume"]
     pub unison_volume: FloatParam,
+    /// Stereo spread of unison voices across the field (0 = mono, 1 = full L/R).
+    #[id = "unison_spread"]
+    pub unison_spread: FloatParam,
 }
 
 impl OscillatorParams {
@@ -152,6 +155,13 @@ impl OscillatorParams {
             unison_volume: FloatParam::new(
                 "Unison Volume",
                 1.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_smoother(SmoothingStyle::Linear(50.0))
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
+            unison_spread: FloatParam::new(
+                "Unison Spread",
+                0.0,
                 FloatRange::Linear { min: 0.0, max: 1.0 },
             )
             .with_smoother(SmoothingStyle::Linear(50.0))
@@ -323,6 +333,8 @@ pub struct EffectsParams {
     pub delay_feedback: FloatParam,
     #[id = "fx_dly_mix"]
     pub delay_mix: FloatParam,
+    #[id = "fx_dly_pingpong"]
+    pub delay_pingpong: BoolParam,
 
     #[id = "fx_rev_on"]
     pub reverb_on: BoolParam,
@@ -404,6 +416,7 @@ impl Default for EffectsParams {
             delay_time: fx_delay_time(),
             delay_feedback: fx_feedback("Delay Feedback", 0.35, 0.95),
             delay_mix: fx_amount("Delay Mix", 0.3),
+            delay_pingpong: BoolParam::new("Delay Ping-Pong", false),
 
             reverb_on: BoolParam::new("Reverb On", false),
             reverb_size: fx_amount("Reverb Size", 0.5),

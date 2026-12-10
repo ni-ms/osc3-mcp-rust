@@ -26,6 +26,7 @@ enum OscillatorField {
     UnisonDetune,
     UnisonBlend,
     UnisonVolume,
+    UnisonSpread,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FilterField {
@@ -65,6 +66,7 @@ enum EffectsField {
     DelayTime,
     DelayFeedback,
     DelayMix,
+    DelayPingPong,
     ReverbOn,
     ReverbSize,
     ReverbDamp,
@@ -98,13 +100,13 @@ macro_rules! catalogue {
         #[repr(usize)]
         pub enum ParameterId { $($id,)* }
         impl ParameterId {
-            pub const ALL: [Self; 63] = [$(Self::$id,)*];
+            pub const ALL: [Self; 67] = [$(Self::$id,)*];
             pub fn descriptor(self) -> &'static ParameterDescriptor { &CATALOG[self as usize] }
             pub fn read_effective(self, params: &SineParams) -> ParameterValue {
                 self.descriptor().host_parameter(params).read_effective()
             }
         }
-        pub const CATALOG: [ParameterDescriptor; 63] = [$(ParameterDescriptor {
+        pub const CATALOG: [ParameterDescriptor; 67] = [$(ParameterDescriptor {
             id: ParameterId::$id, name: $name, host_id: $host, unit: $unit,
             description: $description, target: $target,
         },)*];
@@ -122,6 +124,7 @@ catalogue! {
     UnisonDetune1, "unison_detune1", "osc1_unison_detune", "cents", "Oscillator 1: Unison detune", Target::Oscillator(OscillatorId::One, OscillatorField::UnisonDetune);
     UnisonBlend1, "unison_blend1", "osc1_unison_blend", "ratio", "Oscillator 1: Unison blend", Target::Oscillator(OscillatorId::One, OscillatorField::UnisonBlend);
     UnisonVolume1, "unison_volume1", "osc1_unison_volume", "linear gain", "Oscillator 1: Unison gain", Target::Oscillator(OscillatorId::One, OscillatorField::UnisonVolume);
+    UnisonSpread1, "unison_spread1", "osc1_unison_spread", "ratio", "Oscillator 1: Unison stereo spread", Target::Oscillator(OscillatorId::One, OscillatorField::UnisonSpread);
     Waveform2, "waveform2", "osc2_waveform", "waveform", "Oscillator 2: Waveform", Target::Oscillator(OscillatorId::Two, OscillatorField::Waveform);
     Frequency2, "frequency2", "osc2_freq", "Hz", "Oscillator 2: Reference tuning; rendered relative to 440 Hz", Target::Oscillator(OscillatorId::Two, OscillatorField::Frequency);
     Detune2, "detune2", "osc2_detune", "cents", "Oscillator 2: Pitch detune", Target::Oscillator(OscillatorId::Two, OscillatorField::Detune);
@@ -132,6 +135,7 @@ catalogue! {
     UnisonDetune2, "unison_detune2", "osc2_unison_detune", "cents", "Oscillator 2: Unison detune", Target::Oscillator(OscillatorId::Two, OscillatorField::UnisonDetune);
     UnisonBlend2, "unison_blend2", "osc2_unison_blend", "ratio", "Oscillator 2: Unison blend", Target::Oscillator(OscillatorId::Two, OscillatorField::UnisonBlend);
     UnisonVolume2, "unison_volume2", "osc2_unison_volume", "linear gain", "Oscillator 2: Unison gain", Target::Oscillator(OscillatorId::Two, OscillatorField::UnisonVolume);
+    UnisonSpread2, "unison_spread2", "osc2_unison_spread", "ratio", "Oscillator 2: Unison stereo spread", Target::Oscillator(OscillatorId::Two, OscillatorField::UnisonSpread);
     Waveform3, "waveform3", "osc3_waveform", "waveform", "Oscillator 3: Waveform", Target::Oscillator(OscillatorId::Three, OscillatorField::Waveform);
     Frequency3, "frequency3", "osc3_freq", "Hz", "Oscillator 3: Reference tuning; rendered relative to 440 Hz", Target::Oscillator(OscillatorId::Three, OscillatorField::Frequency);
     Detune3, "detune3", "osc3_detune", "cents", "Oscillator 3: Pitch detune", Target::Oscillator(OscillatorId::Three, OscillatorField::Detune);
@@ -142,6 +146,7 @@ catalogue! {
     UnisonDetune3, "unison_detune3", "osc3_unison_detune", "cents", "Oscillator 3: Unison detune", Target::Oscillator(OscillatorId::Three, OscillatorField::UnisonDetune);
     UnisonBlend3, "unison_blend3", "osc3_unison_blend", "ratio", "Oscillator 3: Unison blend", Target::Oscillator(OscillatorId::Three, OscillatorField::UnisonBlend);
     UnisonVolume3, "unison_volume3", "osc3_unison_volume", "linear gain", "Oscillator 3: Unison gain", Target::Oscillator(OscillatorId::Three, OscillatorField::UnisonVolume);
+    UnisonSpread3, "unison_spread3", "osc3_unison_spread", "ratio", "Oscillator 3: Unison stereo spread", Target::Oscillator(OscillatorId::Three, OscillatorField::UnisonSpread);
     FilterMode, "filter_mode", "filter_mode", "mode", "Filter mode", Target::Filter(FilterField::Mode);
     FilterCutoff, "filter_cutoff", "filter_cutoff", "Hz", "Filter cutoff", Target::Filter(FilterField::Cutoff);
     FilterResonance, "filter_resonance", "filter_resonance", "ratio", "Filter resonance", Target::Filter(FilterField::Resonance);
@@ -171,6 +176,7 @@ catalogue! {
     FxDlyTime, "fx_dly_time", "fx_dly_time", "ms", "Delay: delay time in milliseconds", Target::Effects(EffectsField::DelayTime);
     FxDlyFb, "fx_dly_fb", "fx_dly_fb", "ratio", "Delay: feedback", Target::Effects(EffectsField::DelayFeedback);
     FxDlyMix, "fx_dly_mix", "fx_dly_mix", "ratio", "Delay: dry/wet mix", Target::Effects(EffectsField::DelayMix);
+    FxDlyPingpong, "fx_dly_pingpong", "fx_dly_pingpong", "switch", "Delay: ping-pong stereo routing", Target::Effects(EffectsField::DelayPingPong);
     FxRevOn, "fx_rev_on", "fx_rev_on", "switch", "Reverb: enable", Target::Effects(EffectsField::ReverbOn);
     FxRevSize, "fx_rev_size", "fx_rev_size", "ratio", "Reverb: room size", Target::Effects(EffectsField::ReverbSize);
     FxRevDamp, "fx_rev_damp", "fx_rev_damp", "ratio", "Reverb: high-frequency damping", Target::Effects(EffectsField::ReverbDamp);
@@ -271,6 +277,7 @@ fn oscillator_parameter(group: &OscillatorParams, field: OscillatorField) -> Hos
         OscillatorField::UnisonDetune => HostParameter::Float(&group.unison_detune),
         OscillatorField::UnisonBlend => HostParameter::Float(&group.unison_blend),
         OscillatorField::UnisonVolume => HostParameter::Float(&group.unison_volume),
+        OscillatorField::UnisonSpread => HostParameter::Float(&group.unison_spread),
     }
 }
 fn envelope_parameter(group: &AdsrParams, field: EnvelopeField) -> HostParameter<'_> {
@@ -299,6 +306,7 @@ fn effects_parameter(group: &EffectsParams, field: EffectsField) -> HostParamete
         EffectsField::DelayTime => HostParameter::Float(&group.delay_time),
         EffectsField::DelayFeedback => HostParameter::Float(&group.delay_feedback),
         EffectsField::DelayMix => HostParameter::Float(&group.delay_mix),
+        EffectsField::DelayPingPong => HostParameter::Bool(&group.delay_pingpong),
         EffectsField::ReverbOn => HostParameter::Bool(&group.reverb_on),
         EffectsField::ReverbSize => HostParameter::Float(&group.reverb_size),
         EffectsField::ReverbDamp => HostParameter::Float(&group.reverb_damp),

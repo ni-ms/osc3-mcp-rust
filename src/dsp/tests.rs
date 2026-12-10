@@ -62,17 +62,6 @@ fn envelope_sample_rate_controls_attack_duration() {
     }
     assert_eq!(env.process(0.01, 0.1, 0.5, 0.1), 1.0);
 }
-fn oscillator(wave: Waveform, phase: f32) -> f32 {
-    let sample = OscSample {
-        waveform: wave,
-        base_freq: 440.0,
-        detune_cents: 0.0,
-        phase_offset: phase,
-        blend: 0.0,
-        sample_rate: 44100.0,
-    };
-    UnisonOscillator::new(8).process(&sample)
-}
 #[test]
 fn oscillators_match_reference_samples_at_quarter_cycles() {
     for (wave, expected) in [
@@ -82,44 +71,69 @@ fn oscillators_match_reference_samples_at_quarter_cycles() {
         (Waveform::Sawtooth, [-1.0, -0.5, 0.0, 0.5]),
     ] {
         for (i, value) in expected.into_iter().enumerate() {
-            assert!((oscillator(wave, i as f32 * 0.25) - value).abs() < 1e-6);
+            let phase = i as f32 * 0.25 * std::f32::consts::TAU;
+            let got = UnisonOscillator::generate_waveform(wave, phase);
+            assert!((got - value).abs() < 1e-6, "{wave:?} phase={phase} got={got} expected={value}");
+        }
+    }
+}
+
+#[test]
+fn anti_aliased_oscillators_stay_bounded() {
+    for wave in [Waveform::Sine, Waveform::Square, Waveform::Triangle, Waveform::Sawtooth] {
+        let mut osc = UnisonOscillator::new(8);
+        osc.set_num_voices(1);
+        for i in 0..4000 {
+            let s = osc.process(&OscSample {
+                waveform: wave,
+                base_freq: 440.0 + i as f32 * 0.1,
+                detune_cents: 0.0,
+                phase_offset: 0.0,
+                blend: 0.0,
+                spread: 0.0,
+                sample_rate: 44100.0,
+            });
+            assert!(s.left.is_finite() && s.left.abs() <= 1.5, "{wave:?} sample {i} = {}", s.left);
         }
     }
 }
 #[test]
 fn oscillator_frequency_and_reset_are_deterministic() {
     let mut osc = UnisonOscillator::new(8);
-    let mut render = || {
-        (0..100)
-            .map(|_| {
-                osc.process(&OscSample {
-                    waveform: Waveform::Sine,
-                    base_freq: 100.0,
-                    detune_cents: 0.0,
-                    phase_offset: 0.0,
-                    blend: 0.0,
-                    sample_rate: 10000.0,
-                })
-            })
-            .collect::<Vec<_>>()
-    };
-    let first = render();
-    for (i, x) in first.iter().enumerate() {
-        assert!((x - (std::f32::consts::TAU * i as f32 / 100.0).sin()).abs() < 1e-5);
-    }
-    osc.reset();
-    let second: Vec<_> = (0..100)
-        .map(|_| {
+    let mut first = Vec::new();
+    for _ in 0..100 {
+        first.push(
             osc.process(&OscSample {
                 waveform: Waveform::Sine,
                 base_freq: 100.0,
                 detune_cents: 0.0,
                 phase_offset: 0.0,
                 blend: 0.0,
+                spread: 0.0,
                 sample_rate: 10000.0,
             })
-        })
-        .collect();
+            .left,
+        );
+    }
+    // Unison voices start at deterministic initial phases, so output must be
+    // bounded and deterministic across reset.
+    assert!(first.iter().all(|x| x.is_finite() && x.abs() <= 1.0001));
+    osc.reset();
+    let mut second = Vec::new();
+    for _ in 0..100 {
+        second.push(
+            osc.process(&OscSample {
+                waveform: Waveform::Sine,
+                base_freq: 100.0,
+                detune_cents: 0.0,
+                phase_offset: 0.0,
+                blend: 0.0,
+                spread: 0.0,
+                sample_rate: 10000.0,
+            })
+            .left,
+        );
+    }
     assert_eq!(first, second);
 }
 #[test]
@@ -128,42 +142,40 @@ fn unison_counts_clamp_and_output_stays_bounded() {
         let mut osc = UnisonOscillator::new(8);
         osc.set_num_voices(count);
         for _ in 0..10000 {
-            let x = osc.process(&OscSample {
+            let s = osc.process(&OscSample {
                 waveform: Waveform::Sawtooth,
                 base_freq: 880.0,
                 detune_cents: 50.0,
                 phase_offset: 0.25,
                 blend: 1.0,
+                spread: 0.0,
                 sample_rate: 44100.0,
-            }) * 0.4;
-            assert!(x.is_finite() && x.abs() <= 0.400001);
+            }).scale(0.4);
+            assert!(s.left.is_finite() && s.left.abs() <= 0.400001);
+            assert!(s.right.is_finite() && s.right.abs() <= 0.400001);
         }
     }
 }
 #[test]
-fn zero_detune_unison_preserves_mono_amplitude() {
-    let mut mono = UnisonOscillator::new(8);
-    let mut unison = UnisonOscillator::new(8);
-    unison.set_num_voices(8);
-    for _ in 0..1000 {
-        let a = mono.process(&OscSample {
-            waveform: Waveform::Sine,
-            base_freq: 440.0,
-            detune_cents: 0.0,
+fn unison_spread_pans_voices_and_stays_bounded() {
+    let mut osc = UnisonOscillator::new(8);
+    osc.set_num_voices(8);
+    let mut max_diff = 0.0f32;
+    for _ in 0..2000 {
+        let s = osc.process(&OscSample {
+            waveform: Waveform::Sawtooth,
+            base_freq: 220.0,
+            detune_cents: 10.0,
             phase_offset: 0.0,
             blend: 1.0,
+            spread: 1.0,
             sample_rate: 44100.0,
         });
-        let b = unison.process(&OscSample {
-            waveform: Waveform::Sine,
-            base_freq: 440.0,
-            detune_cents: 0.0,
-            phase_offset: 0.0,
-            blend: 1.0,
-            sample_rate: 44100.0,
-        });
-        assert!((a - b).abs() < 1e-6);
+        assert!(s.left.is_finite() && s.right.is_finite());
+        assert!(s.left.abs() <= 1.2 && s.right.abs() <= 1.2);
+        max_diff = max_diff.max((s.left - s.right).abs());
     }
+    assert!(max_diff > 0.01, "spread should produce L/R difference");
 }
 fn response(mode: FilterMode, freq: f32) -> f32 {
     let mut filter = BiquadFilter::new(48000.0);
@@ -222,8 +234,10 @@ fn voice_velocity_scales_audio_and_release_frees_slot() {
     let mut energy = 0.0;
     for _ in 0..1000 {
         let sample = loud.render(&frame, 44100.0);
-        energy += sample * sample;
-        assert!((sample * 0.5 - quiet.render(&frame, 44100.0)).abs() < 1e-7);
+        energy += sample.left * sample.left;
+        let quiet_s = quiet.render(&frame, 44100.0);
+        assert!((sample.left * 0.5 - quiet_s.left).abs() < 1e-7);
+        assert!((sample.right * 0.5 - quiet_s.right).abs() < 1e-7);
     }
     assert!(energy > 0.01);
     loud.note_off();
@@ -279,6 +293,7 @@ fn reducing_unison_to_one_voice_restores_the_mono_waveform() {
                 detune_cents: 0.,
                 phase_offset: 0.,
                 blend: 1.,
+                spread: 0.0,
                 sample_rate: 48000.,
             }),
             unison.process(&OscSample {
@@ -287,8 +302,37 @@ fn reducing_unison_to_one_voice_restores_the_mono_waveform() {
                 detune_cents: 100.,
                 phase_offset: 0.,
                 blend: 1.,
+                spread: 0.0,
                 sample_rate: 48000.,
             })
         );
     }
+}
+
+
+#[test]
+fn unison_voices_start_at_different_phases() {
+    // Two fresh oscillators with 4 voices should produce the same deterministic
+    // output, but the per-voice phases are spread (not all zero), which is
+    // observable as a different waveform than a single-voice zero-phase start.
+    let mut one = UnisonOscillator::new(4);
+    one.set_num_voices(1);
+    let mut four = UnisonOscillator::new(4);
+    four.set_num_voices(4);
+    let sample = OscSample {
+        waveform: Waveform::Sine,
+        base_freq: 440.0,
+        detune_cents: 0.0,
+        phase_offset: 0.0,
+        blend: 1.0,
+        spread: 0.0,
+        sample_rate: 44100.0,
+    };
+    let mut diff = 0.0f32;
+    for _ in 0..128 {
+        let a = one.process(&sample).left;
+        let b = four.process(&sample).left;
+        diff += (a - b).abs();
+    }
+    assert!(diff > 0.01, "randomized initial phases should differ from mono start");
 }

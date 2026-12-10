@@ -1,15 +1,21 @@
-//! Freeverb-style mono reverb: damped comb filters into series allpasses.
+//! Freeverb-style stereo reverb: damped comb filters into series allpasses.
 //!
+//! Left and right tanks use slightly different tuning lengths for decorrelation.
 //! The tunings are Freeverb's classic lengths at 44.1 kHz, scaled to the host
 //! sample rate in [`Reverb::set_sample_rate`]. All buffers are allocated there
 //! (on `activate`), never while processing audio.
 
+use crate::dsp::StereoSample;
 use crate::params::EffectsParams;
 
 /// Freeverb's comb tunings, in samples at 44.1 kHz.
-const COMB_TUNING: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+const COMB_TUNING_L: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+/// Right channel comb tunings, offset for stereo decorrelation.
+const COMB_TUNING_R: [usize; 8] = [1139, 1211, 1297, 1379, 1445, 1511, 1583, 1637];
 /// Freeverb's allpass tunings, in samples at 44.1 kHz.
-const ALLPASS_TUNING: [usize; 4] = [556, 441, 341, 225];
+const ALLPASS_TUNING_L: [usize; 4] = [556, 441, 341, 225];
+/// Right channel allpass tunings, offset for stereo decorrelation.
+const ALLPASS_TUNING_R: [usize; 4] = [579, 464, 359, 243];
 /// Input trim keeping the eight summed combs inside a sane range.
 const INPUT_GAIN: f32 = 0.02;
 
@@ -93,10 +99,40 @@ impl Allpass {
     }
 }
 
-/// Mono reverb with room-size and damping controls.
-pub struct Reverb {
+struct ReverbTank {
     combs: Vec<Comb>,
     allpasses: Vec<Allpass>,
+}
+
+impl ReverbTank {
+    fn new(comb_tuning: &[usize; 8], allpass_tuning: &[usize; 4], scale: f32) -> Self {
+        Self {
+            combs: comb_tuning.iter().map(|&t| Comb::new(scaled(t, scale))).collect(),
+            allpasses: allpass_tuning.iter().map(|&t| Allpass::new(scaled(t, scale))).collect(),
+        }
+    }
+
+    fn reset(&mut self) {
+        for comb in &mut self.combs { comb.reset(); }
+        for allpass in &mut self.allpasses { allpass.reset(); }
+    }
+
+    fn process(&mut self, input: f32, feedback: f32, damp: f32) -> f32 {
+        let mut wet = 0.0;
+        for comb in &mut self.combs {
+            wet += comb.process(input, feedback, damp);
+        }
+        for allpass in &mut self.allpasses {
+            wet = allpass.process(wet);
+        }
+        wet
+    }
+}
+
+/// Stereo reverb with room-size and damping controls.
+pub struct Reverb {
+    left: ReverbTank,
+    right: ReverbTank,
     sample_rate: f32,
 }
 
@@ -104,8 +140,8 @@ impl Reverb {
     /// Builds a reverb sized for `sample_rate`.
     pub fn new(sample_rate: f32) -> Self {
         let mut reverb = Self {
-            combs: Vec::new(),
-            allpasses: Vec::new(),
+            left: ReverbTank::new(&COMB_TUNING_L, &ALLPASS_TUNING_L, 1.0),
+            right: ReverbTank::new(&COMB_TUNING_R, &ALLPASS_TUNING_R, 1.0),
             sample_rate: 44_100.0,
         };
         reverb.set_sample_rate(sample_rate);
@@ -117,43 +153,33 @@ impl Reverb {
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate.max(1.0);
         let scale = self.sample_rate / 44_100.0;
-        self.combs = COMB_TUNING
-            .iter()
-            .map(|&tuning| Comb::new(scaled(tuning, scale)))
-            .collect();
-        self.allpasses = ALLPASS_TUNING
-            .iter()
-            .map(|&tuning| Allpass::new(scaled(tuning, scale)))
-            .collect();
+        self.left = ReverbTank::new(&COMB_TUNING_L, &ALLPASS_TUNING_L, scale);
+        self.right = ReverbTank::new(&COMB_TUNING_R, &ALLPASS_TUNING_R, scale);
     }
 
     /// Clears every filter.
     pub fn reset(&mut self) {
-        for comb in &mut self.combs {
-            comb.reset();
-        }
-        for allpass in &mut self.allpasses {
-            allpass.reset();
-        }
+        self.left.reset();
+        self.right.reset();
     }
 
-    /// Returns the blended reverb for one input sample.
-    pub fn process(&mut self, sample: f32, snapshot: &ReverbSnapshot) -> f32 {
+    /// Returns the blended reverb for one stereo input sample.
+    pub fn process(&mut self, sample: StereoSample, snapshot: &ReverbSnapshot) -> StereoSample {
         let feedback = 0.70 + snapshot.size.clamp(0.0, 1.0) * 0.28;
         let damp = snapshot.damp.clamp(0.0, 1.0) * 0.4;
-        let input = sample * INPUT_GAIN;
-        let mut wet = 0.0;
-        for comb in &mut self.combs {
-            wet += comb.process(input, feedback, damp);
-        }
-        for allpass in &mut self.allpasses {
-            wet = allpass.process(wet);
-        }
+        let in_l = sample.left * INPUT_GAIN;
+        let in_r = sample.right * INPUT_GAIN;
+        let wet_l = self.left.process(in_l, feedback, damp);
+        let wet_r = self.right.process(in_r, feedback, damp);
         if !snapshot.enabled {
             return sample;
         }
         let mix = snapshot.mix.clamp(0.0, 1.0);
-        sample * (1.0 - mix) + wet * mix
+        let dry = 1.0 - mix;
+        StereoSample {
+            left: sample.left * dry + wet_l * mix,
+            right: sample.right * dry + wet_r * mix,
+        }
     }
 }
 

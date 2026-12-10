@@ -1,4 +1,4 @@
-//! Master effects chain applied to the summed mono voice signal.
+//! Master effects chain applied to the summed stereo voice signal.
 //!
 //! Everything here is allocation-free once [`EffectsChain::set_sample_rate`] has
 //! sized the delay lines and reverb buffers (called from `activate`, never from
@@ -13,6 +13,7 @@ mod reverb;
 #[cfg(test)]
 mod tests;
 
+use crate::dsp::StereoSample;
 use crate::params::EffectsParams;
 
 use delay::{Delay, DelaySnapshot};
@@ -86,8 +87,8 @@ impl EffectsChain {
         self.reverb.reset();
     }
 
-    /// Processes one summed mono sample through the chain.
-    pub fn process(&mut self, sample: f32, frame: &FxFrame) -> f32 {
+    /// Processes one summed stereo sample through the chain.
+    pub fn process(&mut self, sample: StereoSample, frame: &FxFrame) -> StereoSample {
         let sample = self.distortion.process(sample, &frame.distortion);
         let sample = self.flanger.process(sample, &frame.flanger);
         let sample = self.chorus.process(sample, &frame.chorus);

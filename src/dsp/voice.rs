@@ -1,6 +1,6 @@
 use super::envelope::Envelope;
 use super::filter::BiquadFilter;
-use super::oscillator::{OscSample, UnisonOscillator};
+use super::oscillator::{OscSample, StereoSample, UnisonOscillator};
 use crate::params::{OscillatorParams, SineParams};
 use crate::{FilterMode, Waveform};
 
@@ -20,6 +20,7 @@ pub struct OscFrame {
     unison_detune: f32,
     phase: f32,
     blend: f32,
+    spread: f32,
     volume: f32,
     gain: f32,
 }
@@ -34,6 +35,7 @@ impl OscFrame {
             unison_detune: p.unison_detune.smoothed.next(),
             phase: p.phase.smoothed.next(),
             blend: p.unison_blend.smoothed.next(),
+            spread: p.unison_spread.smoothed.next(),
             volume: p.unison_volume.smoothed.next(),
             gain: p.gain.smoothed.next(),
         }
@@ -94,12 +96,15 @@ pub struct Voice {
     note: u8,
     velocity: f32,
     base_frequency: f32,
+    /// Fixed per-voice pan (-1..1) for a slight stereo spread across voices.
+    pan: f32,
 
     osc1: UnisonOscillator,
     osc2: UnisonOscillator,
     osc3: UnisonOscillator,
 
-    filter: BiquadFilter,
+    filter_l: BiquadFilter,
+    filter_r: BiquadFilter,
     envelope: Envelope,
     /// Modulates the filter cutoff; runs in lockstep with `envelope` (same
     /// note-on/note-off), scaled by `FrameParams::filter_env_amount`.
@@ -107,17 +112,24 @@ pub struct Voice {
 }
 
 impl Voice {
+    #[allow(dead_code)]
     pub fn new(sample_rate: f32) -> Self {
+        Self::new_with_pan(sample_rate, 0.0)
+    }
+
+    pub fn new_with_pan(sample_rate: f32, pan: f32) -> Self {
         Self {
             active: false,
             age_samples: 0,
             note: 0,
             velocity: 0.0,
             base_frequency: 440.0,
+            pan: pan.clamp(-1.0, 1.0),
             osc1: UnisonOscillator::new(8),
             osc2: UnisonOscillator::new(8),
             osc3: UnisonOscillator::new(8),
-            filter: BiquadFilter::new(sample_rate),
+            filter_l: BiquadFilter::new(sample_rate),
+            filter_r: BiquadFilter::new(sample_rate),
             envelope: Envelope::new(sample_rate),
             filter_env: Envelope::new(sample_rate),
         }
@@ -132,7 +144,8 @@ impl Voice {
         self.osc1.reset();
         self.osc2.reset();
         self.osc3.reset();
-        self.filter.reset();
+        self.filter_l.reset();
+        self.filter_r.reset();
         self.envelope.note_on();
         self.filter_env.note_on();
     }
@@ -162,7 +175,8 @@ impl Voice {
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.filter.set_sample_rate(sample_rate);
+        self.filter_l.set_sample_rate(sample_rate);
+        self.filter_r.set_sample_rate(sample_rate);
         self.envelope.set_sample_rate(sample_rate);
         self.filter_env.set_sample_rate(sample_rate);
     }
@@ -176,7 +190,8 @@ impl Voice {
         self.osc1.reset();
         self.osc2.reset();
         self.osc3.reset();
-        self.filter.reset();
+        self.filter_l.reset();
+        self.filter_r.reset();
     }
 
     /// Sets the unison voice count for all three oscillators. This is a
@@ -188,13 +203,14 @@ impl Voice {
         self.osc3.set_num_voices(counts[2]);
     }
 
-    /// Renders one sample from the shared per-frame parameter snapshot.
-    pub fn render(&mut self, f: &FrameParams, sample_rate: f32) -> f32 {
+    /// Renders one stereo sample from the shared per-frame parameter snapshot.
+    pub fn render(&mut self, f: &FrameParams, sample_rate: f32) -> StereoSample {
         self.age_samples = self.age_samples.saturating_add(1);
         let base = self.base_frequency;
-        let mut sample = render_osc(&mut self.osc1, &f.osc[0], base, sample_rate)
-            + render_osc(&mut self.osc2, &f.osc[1], base, sample_rate)
-            + render_osc(&mut self.osc3, &f.osc[2], base, sample_rate);
+        let mut s = StereoSample::ZERO;
+        s.add_assign(render_osc(&mut self.osc1, &f.osc[0], base, sample_rate));
+        s.add_assign(render_osc(&mut self.osc2, &f.osc[1], base, sample_rate));
+        s.add_assign(render_osc(&mut self.osc3, &f.osc[2], base, sample_rate));
 
         // Advance the filter envelope in lockstep with the amp envelope and use
         // it to push the cutoff up/down by `env_amount` octaves. `2^0 == 1`, so
@@ -209,9 +225,12 @@ impl Voice {
         let modulated_cutoff =
             f.filter_cutoff * 2.0_f32.powf(f.filter_env_amount * filter_env_level);
 
-        self.filter
+        self.filter_l
             .set_coefficients(f.filter_mode, modulated_cutoff, f.filter_resonance);
-        sample = self.filter.process(sample, f.filter_drive);
+        self.filter_r
+            .set_coefficients(f.filter_mode, modulated_cutoff, f.filter_resonance);
+        let left = self.filter_l.process(s.left, f.filter_drive);
+        let right = self.filter_r.process(s.right, f.filter_drive);
 
         let envelope_level = self
             .envelope
@@ -221,7 +240,13 @@ impl Voice {
             self.active = false;
         }
 
-        sample * envelope_level * self.velocity
+        let amp = envelope_level * self.velocity;
+        // Per-voice slight pan (constant power).
+        let (pl, pr) = pan_gains(self.pan);
+        StereoSample {
+            left: left * amp * pl,
+            right: right * amp * pr,
+        }
     }
 
     /// Whether the voice is still producing sound (envelope not idle).
@@ -230,7 +255,12 @@ impl Voice {
     }
 }
 
-fn render_osc(osc: &mut UnisonOscillator, fr: &OscFrame, base_freq: f32, sample_rate: f32) -> f32 {
+fn render_osc(
+    osc: &mut UnisonOscillator,
+    fr: &OscFrame,
+    base_freq: f32,
+    sample_rate: f32,
+) -> StereoSample {
     let freq = base_freq * fr.octave_mult * fr.freq_ratio * fr.detune_mult;
     osc.process(&OscSample {
         waveform: fr.waveform,
@@ -238,9 +268,17 @@ fn render_osc(osc: &mut UnisonOscillator, fr: &OscFrame, base_freq: f32, sample_
         detune_cents: fr.unison_detune,
         phase_offset: fr.phase,
         blend: fr.blend,
+        spread: fr.spread,
         sample_rate,
-    }) * fr.volume
-        * fr.gain
+    })
+    .scale(fr.volume * fr.gain)
+}
+
+#[inline]
+fn pan_gains(pan: f32) -> (f32, f32) {
+    let p = (pan.clamp(-1.0, 1.0) + 1.0) * 0.25;
+    let angle = p * std::f32::consts::PI;
+    (angle.cos(), angle.sin())
 }
 
 #[cfg(test)]

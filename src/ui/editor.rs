@@ -242,6 +242,7 @@ fn glass_oscillator(
                     slider_row(cx, "Voices", accent, move |p| &osc(p).unison_voices);
                     slider_row(cx, "Detune", accent, move |p| &osc(p).unison_detune);
                     slider_row(cx, "Blend", accent, move |p| &osc(p).unison_blend);
+                    slider_row(cx, "Spread", accent, move |p| &osc(p).unison_spread);
                     slider_row(cx, "Volume", accent, move |p| &osc(p).unison_volume);
                 }
             },

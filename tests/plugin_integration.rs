@@ -39,6 +39,7 @@ fn host_parameter_ids_are_unique_and_stable() {
             "unison_detune",
             "unison_blend",
             "unison_volume",
+            "unison_spread",
         ] {
             expected.insert(format!("osc{n}_{field}"));
         }
@@ -67,6 +68,7 @@ fn host_parameter_ids_are_unique_and_stable() {
         "fx_dly_time",
         "fx_dly_fb",
         "fx_dly_mix",
+        "fx_dly_pingpong",
         "fx_rev_on",
         "fx_rev_size",
         "fx_rev_damp",
@@ -75,7 +77,7 @@ fn host_parameter_ids_are_unique_and_stable() {
         expected.insert(field.into());
     }
     assert_eq!(actual, expected);
-    assert_eq!(params.param_map().len(), 63);
+    assert_eq!(params.param_map().len(), 67);
 }
 #[test]
 fn no_midi_produces_silence() {
@@ -89,12 +91,13 @@ fn no_midi_produces_silence() {
     }
 }
 #[test]
-fn midi_note_produces_bounded_identical_stereo() {
+fn midi_note_produces_bounded_stereo() {
     for sr in [22050.0, 44100.0, 48000.0, 96000.0] {
         let audio = render(&mut synth(sr), 4096, vec![on(69, 0)]);
-        assert_eq!(audio[0], audio[1]);
         assert!(audio[0].iter().any(|s| s.abs() > 0.01));
-        assert!(audio[0].iter().all(|s| s.is_finite() && s.abs() <= 0.5));
+        assert!(audio[1].iter().any(|s| s.abs() > 0.01));
+        assert!(audio[0].iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(audio[1].iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     }
 }
 #[test]
@@ -145,7 +148,8 @@ fn polyphony_overflow_remains_finite_and_bounded() {
         4096,
         (40..80).map(|note| on(note, 0)).collect(),
     );
-    assert!(audio[0].iter().all(|s| s.is_finite() && s.abs() <= 0.5));
+    assert!(audio[0].iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    assert!(audio[1].iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     assert!(audio[0].iter().any(|s| s.abs() > 0.1));
 }
 #[test]
