@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use vizia_plug::widgets::RawParamEvent;
 
 // This list deliberately does not consult the catalogue under test.
-const FIELD_IDS: [(&str, &str); 63] = [
+const FIELD_IDS: [(&str, &str); 67] = [
     ("waveform1", "osc1_waveform"),
     ("frequency1", "osc1_freq"),
     ("detune1", "osc1_detune"),
@@ -24,6 +24,7 @@ const FIELD_IDS: [(&str, &str); 63] = [
     ("unison_detune1", "osc1_unison_detune"),
     ("unison_blend1", "osc1_unison_blend"),
     ("unison_volume1", "osc1_unison_volume"),
+    ("unison_spread1", "osc1_unison_spread"),
     ("waveform2", "osc2_waveform"),
     ("frequency2", "osc2_freq"),
     ("detune2", "osc2_detune"),
@@ -34,6 +35,7 @@ const FIELD_IDS: [(&str, &str); 63] = [
     ("unison_detune2", "osc2_unison_detune"),
     ("unison_blend2", "osc2_unison_blend"),
     ("unison_volume2", "osc2_unison_volume"),
+    ("unison_spread2", "osc2_unison_spread"),
     ("waveform3", "osc3_waveform"),
     ("frequency3", "osc3_freq"),
     ("detune3", "osc3_detune"),
@@ -44,6 +46,7 @@ const FIELD_IDS: [(&str, &str); 63] = [
     ("unison_detune3", "osc3_unison_detune"),
     ("unison_blend3", "osc3_unison_blend"),
     ("unison_volume3", "osc3_unison_volume"),
+    ("unison_spread3", "osc3_unison_spread"),
     ("filter_mode", "filter_mode"),
     ("filter_cutoff", "filter_cutoff"),
     ("filter_resonance", "filter_resonance"),
@@ -73,6 +76,7 @@ const FIELD_IDS: [(&str, &str); 63] = [
     ("fx_dly_time", "fx_dly_time"),
     ("fx_dly_fb", "fx_dly_fb"),
     ("fx_dly_mix", "fx_dly_mix"),
+    ("fx_dly_pingpong", "fx_dly_pingpong"),
     ("fx_rev_on", "fx_rev_on"),
     ("fx_rev_size", "fx_rev_size"),
     ("fx_rev_damp", "fx_rev_damp"),
@@ -141,6 +145,7 @@ fn original_host_contracts() -> Vec<HostContract> {
             ("unison_detune", 0.0, 50.0, 0.0, " cents", linear50),
             ("unison_blend", 0.0, 1.0, 0.0, "", linear50),
             ("unison_volume", 0.0, 1.0, 1.0, "", linear50),
+            ("unison_spread", 0.0, 1.0, 0.0, "", linear50),
         ] {
             expected.push(HostContract {
                 id: format!("osc{osc}_{name}"),
@@ -225,6 +230,7 @@ fn original_host_contracts() -> Vec<HostContract> {
             ("dly_time", 1.0, 2000.0, 350.0, " ms", rate),
             ("dly_fb", 0.0, 0.95, 0.35, "", linear50),
             ("dly_mix", 0.0, 1.0, 0.3, "", linear50),
+            ("dly_pingpong", 0.0, 1.0, 0.0, "", Bool),
             ("rev_on", 0.0, 1.0, 0.0, "", Bool),
             ("rev_size", 0.0, 1.0, 0.5, "", linear50),
             ("rev_damp", 0.0, 1.0, 0.5, "", linear50),
@@ -256,8 +262,8 @@ fn original_host_ranges_defaults_groups_units_and_smoothing_remain_compatible() 
     let params = SineParams::default();
     let host = params.param_map();
     let expected = original_host_contracts();
-    assert_eq!(host.len(), 63);
-    assert_eq!(expected.len(), 63);
+    assert_eq!(host.len(), 67);
+    assert_eq!(expected.len(), 67);
     for contract in expected {
         let (_, pointer, group) = host.iter().find(|(id, _, _)| *id == contract.id).unwrap();
         assert_eq!(*group, contract.group, "{} group", contract.id);
@@ -327,6 +333,8 @@ fn original_flat_fields_remain_complete_and_distinct() {
         .map(String::as_str)
         .collect();
     let mut expected: HashSet<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
+    expected.extend(crate::ai::compatibility_tests::effect_names());
+    expected.extend(["unison_spread1", "unison_spread2", "unison_spread3"]);
     expected.extend(["name", "schema_version"]);
     assert_eq!(actual, expected);
     assert_eq!(serialized["schema_version"], 2);
@@ -514,7 +522,7 @@ fn catalogue_resolves_the_independent_original_names_ids_types_and_bounds() {
     let params = SineParams::default();
     let host = params.param_map();
     let contracts = original_host_contracts();
-    assert_eq!(CATALOG.len(), 63);
+    assert_eq!(CATALOG.len(), 67);
     let actual: HashSet<_> = CATALOG.iter().map(|descriptor| descriptor.name).collect();
     let expected: HashSet<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
     assert_eq!(actual, expected);
@@ -530,20 +538,20 @@ fn catalogue_resolves_the_independent_original_names_ids_types_and_bounds() {
     }
 }
 
-// All 63 values differ from their original defaults, with different values in
+// All 67 values differ from their original defaults, with different values in
 // each group so a mistaken cross-oscillator/envelope/effects mapping cannot
 // agree by chance.
 const NONDEFAULT: &str = r#"{
     "name": "Parameter Adapter Contract", "schema_version": 2,
     "waveform1":"triangle", "frequency1":1234.5, "detune1":-21.25,
     "phase1":0.17, "gain1":0.29, "octave1":2, "unison_voices1":6,
-    "unison_detune1":27.5, "unison_blend1":0.62, "unison_volume1":0.83,
+    "unison_detune1":27.5, "unison_blend1":0.62, "unison_volume1":0.83, "unison_spread1":0.15,
     "waveform2":"square", "frequency2":777.0, "detune2":9.75,
     "phase2":0.38, "gain2":0.43, "octave2":3, "unison_voices2":4,
-    "unison_detune2":13.0, "unison_blend2":0.27, "unison_volume2":0.74,
+    "unison_detune2":13.0, "unison_blend2":0.27, "unison_volume2":0.74, "unison_spread2":0.35,
     "waveform3":"sawtooth", "frequency3":333.0, "detune3":-38.0,
     "phase3":0.91, "gain3":0.67, "octave3":-3, "unison_voices3":7,
-    "unison_detune3":41.0, "unison_blend3":0.89, "unison_volume3":0.51,
+    "unison_detune3":41.0, "unison_blend3":0.89, "unison_volume3":0.51, "unison_spread3":0.78,
     "filter_mode":"highpass", "filter_cutoff":3210.0, "filter_resonance":0.47,
     "filter_drive":3.4, "filter_env_amount":-4.25,
     "attack":0.019, "decay":0.43, "sustain":0.61, "release":0.88,
@@ -551,7 +559,7 @@ const NONDEFAULT: &str = r#"{
     "fx_dist_on":true, "fx_dist_drive":0.71, "fx_dist_mix":0.83,
     "fx_fl_on":true, "fx_fl_rate":1.25, "fx_fl_depth":0.66, "fx_fl_fb":0.72, "fx_fl_mix":0.58,
     "fx_ch_on":true, "fx_ch_rate":2.4, "fx_ch_depth":0.44, "fx_ch_mix":0.37,
-    "fx_dly_on":true, "fx_dly_time":512.5, "fx_dly_fb":0.55, "fx_dly_mix":0.69,
+    "fx_dly_on":true, "fx_dly_time":512.5, "fx_dly_fb":0.55, "fx_dly_mix":0.69, "fx_dly_pingpong":true,
     "fx_rev_on":true, "fx_rev_size":0.81, "fx_rev_damp":0.23, "fx_rev_mix":0.47
 }"#;
 
@@ -615,6 +623,7 @@ fn constructed_nondefault_params(values: &Value) -> SineParams {
         oscillator.unison_detune = float(&format!("unison_detune{number}"));
         oscillator.unison_blend = float(&format!("unison_blend{number}"));
         oscillator.unison_volume = float(&format!("unison_volume{number}"));
+        oscillator.unison_spread = float(&format!("unison_spread{number}"));
     }
     params.filter.mode = EnumParam::new("Filter Mode", crate::FilterMode::HighPass);
     params.filter.cutoff = float("filter_cutoff");
@@ -646,6 +655,7 @@ fn constructed_nondefault_params(values: &Value) -> SineParams {
     params.effects.delay_time = float("fx_dly_time");
     params.effects.delay_feedback = float("fx_dly_fb");
     params.effects.delay_mix = float("fx_dly_mix");
+    params.effects.delay_pingpong = boolean("fx_dly_pingpong");
     params.effects.reverb_on = boolean("fx_rev_on");
     params.effects.reverb_size = float("fx_rev_size");
     params.effects.reverb_damp = float("fx_rev_damp");
@@ -674,7 +684,7 @@ fn every_nondefault_typed_read_write_capture_and_preset_adapter_agrees() {
     preset
         .apply(&default, &mut |event| batch.push(event))
         .unwrap();
-    assert_eq!(batch.len(), 63 * 3);
+    assert_eq!(batch.len(), 67 * 3);
     for (field, host_id) in FIELD_IDS {
         assert_ne!(
             values[field], default_capture[field],

@@ -103,6 +103,8 @@ pub struct PresetData {
     pub unison_detune1: f32,
     pub unison_blend1: f32,
     pub unison_volume1: f32,
+    #[serde(default)]
+    pub unison_spread1: f32,
 
     // --- Oscillator 2 ---
     pub waveform2: String,
@@ -115,6 +117,8 @@ pub struct PresetData {
     pub unison_detune2: f32,
     pub unison_blend2: f32,
     pub unison_volume2: f32,
+    #[serde(default)]
+    pub unison_spread2: f32,
 
     // --- Oscillator 3 ---
     pub waveform3: String,
@@ -127,6 +131,8 @@ pub struct PresetData {
     pub unison_detune3: f32,
     pub unison_blend3: f32,
     pub unison_volume3: f32,
+    #[serde(default)]
+    pub unison_spread3: f32,
 
     // --- Filter ---
     pub filter_mode: String,
@@ -188,6 +194,8 @@ pub struct PresetData {
     pub fx_dly_fb: f32,
     #[serde(default = "d_fx_dly_mix")]
     pub fx_dly_mix: f32,
+    #[serde(default)]
+    pub fx_dly_pingpong: bool,
 
     #[serde(default = "d_fx_off")]
     pub fx_rev_on: bool,
@@ -292,6 +300,7 @@ preset_adapter! {
     unison_detune1: UnisonDetune1 => float,
     unison_blend1: UnisonBlend1 => float,
     unison_volume1: UnisonVolume1 => float,
+    unison_spread1: UnisonSpread1 => float,
     waveform2: Waveform2 => enum,
     frequency2: Frequency2 => float,
     detune2: Detune2 => float,
@@ -302,6 +311,7 @@ preset_adapter! {
     unison_detune2: UnisonDetune2 => float,
     unison_blend2: UnisonBlend2 => float,
     unison_volume2: UnisonVolume2 => float,
+    unison_spread2: UnisonSpread2 => float,
     waveform3: Waveform3 => enum,
     frequency3: Frequency3 => float,
     detune3: Detune3 => float,
@@ -312,6 +322,7 @@ preset_adapter! {
     unison_detune3: UnisonDetune3 => float,
     unison_blend3: UnisonBlend3 => float,
     unison_volume3: UnisonVolume3 => float,
+    unison_spread3: UnisonSpread3 => float,
     filter_mode: FilterMode => enum,
     filter_cutoff: FilterCutoff => float,
     filter_resonance: FilterResonance => float,
@@ -341,6 +352,7 @@ preset_adapter! {
     fx_dly_time: FxDlyTime => float,
     fx_dly_fb: FxDlyFb => float,
     fx_dly_mix: FxDlyMix => float,
+    fx_dly_pingpong: FxDlyPingpong => bool,
     fx_rev_on: FxRevOn => bool,
     fx_rev_size: FxRevSize => float,
     fx_rev_damp: FxRevDamp => float,

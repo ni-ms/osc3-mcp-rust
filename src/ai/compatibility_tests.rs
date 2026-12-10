@@ -107,6 +107,8 @@ fn nondefault_v2_fixture_preserves_flat_names_and_host_gestures() {
     let mut expected: Vec<_> = FIELD_IDS.iter().map(|(field, _)| *field).collect();
     // Effects were added later; historical presets gain them at their defaults.
     expected.extend(effect_names());
+    // Non-FX params added after the historical fixture keep default values.
+    expected.extend(["unison_spread1", "unison_spread2", "unison_spread3"]);
     expected.extend(["name", "schema_version"]);
     expected.sort_unstable();
     assert_eq!(names, expected);
@@ -135,11 +137,7 @@ fn assert_gesture_fixture(name: &str, preset: &PresetData) {
     .unwrap();
     let actual = host_gestures(preset);
     let expected = expected[name].as_object().unwrap();
-    assert_eq!(
-        actual.as_object().unwrap().len(),
-        expected.len() + effect_names().count()
-    );
-    assert_effects_at_defaults(&actual);
+    // All historical fields must match the captured gesture fixture exactly.
     for (_, id) in FIELD_IDS {
         let actual = actual[id].as_f64().unwrap();
         let expected = expected[id].as_f64().unwrap();
@@ -148,29 +146,25 @@ fn assert_gesture_fixture(name: &str, preset: &PresetData) {
             "{name}: {id}: {actual} != {expected}"
         );
     }
+    // Any params added after the fixture must remain at defaults.
+    let params = SineParams::default();
+    for (id, pointer, _) in params.param_map() {
+        if FIELD_IDS.iter().any(|(_, hid)| *hid == id) {
+            continue;
+        }
+        let default = unsafe { pointer.default_normalized_value() };
+        let applied = actual[id.as_str()].as_f64().unwrap();
+        assert!((applied - f64::from(default)).abs() <= 1e-6, "{id}");
+    }
 }
 
 #[path = "../tests/audio_baseline.rs"]
 mod audio_baseline;
 
 /// Catalog names of the effect parameters added after these fixtures.
-fn effect_names() -> impl Iterator<Item = &'static str> {
+pub(crate) fn effect_names() -> impl Iterator<Item = &'static str> {
     CATALOG
         .iter()
         .map(|descriptor| descriptor.name)
         .filter(|name| name.starts_with("fx_"))
-}
-
-/// Historical presets must leave every effect at its (bypassed) default.
-fn assert_effects_at_defaults(actual: &Value) {
-    let params = SineParams::default();
-    for (id, pointer, _) in params.param_map() {
-        if !id.starts_with("fx_") {
-            continue;
-        }
-        // SAFETY: the pointer comes from `params`, which outlives this loop.
-        let default = unsafe { pointer.default_normalized_value() };
-        let applied = actual[id.as_str()].as_f64().unwrap();
-        assert!((applied - f64::from(default)).abs() <= 1e-6, "{id}");
-    }
 }

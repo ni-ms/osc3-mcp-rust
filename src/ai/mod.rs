@@ -21,4 +21,4 @@ pub mod tools;
 pub(crate) mod tests;
 
 #[cfg(test)]
-mod compatibility_tests;
+pub(crate) mod compatibility_tests;

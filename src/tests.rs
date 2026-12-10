@@ -156,3 +156,15 @@ fn keyboard_release_does_not_release_host_midi_on_same_pitch() {
     );
 }
 pub(crate) mod ui_workers;
+
+
+#[test]
+fn soft_limit_is_transparent_below_threshold_and_limits_above() {
+    for &x in &[-0.1, 0.0, 0.1, 0.8, -0.891] {
+        assert_eq!(super::soft_limit(x), x);
+    }
+    let limited = super::soft_limit(2.0);
+    assert!(limited > 0.891 && limited <= 1.0);
+    let limited_neg = super::soft_limit(-2.0);
+    assert!(limited_neg < -0.891 && limited_neg >= -1.0);
+}

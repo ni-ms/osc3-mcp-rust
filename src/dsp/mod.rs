@@ -8,6 +8,7 @@ pub mod oscillator;
 pub mod voice;
 
 pub use effects::{EffectsChain, FxFrame};
+pub(crate) use oscillator::StereoSample;
 pub use voice::{FrameParams, Voice};
 #[cfg(test)]
 mod tests;

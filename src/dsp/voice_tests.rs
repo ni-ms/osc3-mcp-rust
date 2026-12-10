@@ -1,4 +1,5 @@
 use super::*;
+
 #[test]
 fn filter_envelope_depth_changes_brightness_in_both_directions() {
     let params = SineParams::default();
@@ -23,7 +24,10 @@ fn filter_envelope_depth_changes_brightness_in_both_directions() {
             let mut voice = Voice::new(44100.0);
             voice.note_on(69, 1.0);
             (0..4096)
-                .map(|_| voice.render(&frame, 44100.0).powi(2))
+                .map(|_| {
+                    let s = voice.render(&frame, 44100.0);
+                    s.left * s.left + s.right * s.right
+                })
                 .sum::<f32>()
         })
         .collect();

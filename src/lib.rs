@@ -17,7 +17,7 @@ pub use ui::PeakMeter;
 
 use audio_copy::PreviewPlayer;
 use audio_copy::playback::PreviewPlayback;
-use dsp::{EffectsChain, FrameParams, FxFrame, Voice};
+use dsp::{EffectsChain, FrameParams, FxFrame, StereoSample, Voice};
 
 /// Number of polyphonic voices in the pool.
 const NUM_VOICES: usize = 16;
@@ -51,8 +51,13 @@ impl Default for SineSynth {
     fn default() -> Self {
         let sample_rate = 44100.0;
         let mut voices = Vec::with_capacity(NUM_VOICES);
-        for _ in 0..NUM_VOICES {
-            voices.push(Voice::new(sample_rate));
+        for i in 0..NUM_VOICES {
+            let pan = if NUM_VOICES <= 1 {
+                0.0
+            } else {
+                (i as f32 / (NUM_VOICES - 1) as f32) * 0.7 - 0.35
+            };
+            voices.push(Voice::new_with_pan(sample_rate, pan));
         }
 
         let (preview, preview_playback) = PreviewPlayer::channel();
@@ -66,7 +71,7 @@ impl Default for SineSynth {
             preview_playback,
             effects: EffectsChain::new(sample_rate),
             audition_note: Arc::new(ui::keyboard::AuditionNote::new()),
-            audition_voice: Voice::new(sample_rate),
+            audition_voice: Voice::new_with_pan(sample_rate, 0.0),
             audition_active_note: ui::keyboard::NOTE_OFF,
         }
     }
@@ -122,6 +127,20 @@ impl SineSynth {
             }
             _ => {}
         }
+    }
+}
+
+/// Transparent soft limiter: linear below -1 dBFS, smooth tanh knee above.
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    const THRESH: f32 = 0.891_250_94; // -1 dBFS
+    let a = x.abs();
+    if a <= THRESH {
+        x
+    } else {
+        let sign = if x.is_sign_negative() { -1.0 } else { 1.0 };
+        let over = (a - THRESH) / (1.0 - THRESH);
+        sign * (THRESH + (1.0 - THRESH) * over.tanh())
     }
 }
 
@@ -218,23 +237,28 @@ impl Plugin for SineSynth {
             // the snapshot across all voices.
             let frame = FrameParams::next(&self.params);
 
-            let mut sample = 0.0;
+            let mut sample = StereoSample::ZERO;
             for voice in self.voices.iter_mut().filter(|v| v.is_active()) {
-                sample += voice.render(&frame, self.sample_rate);
+                sample.add_assign(voice.render(&frame, self.sample_rate));
             }
 
             if self.audition_voice.is_active() {
-                sample += self.audition_voice.render(&frame, self.sample_rate);
+                sample.add_assign(self.audition_voice.render(&frame, self.sample_rate));
             }
-            // Effects run on the summed mono signal before the output limiter.
+            // Effects run on the summed stereo signal before the output limiter.
             // `FxFrame::next` advances every effects smoother exactly once.
             let fx_frame = FxFrame::next(&self.params.effects);
-            sample = self.effects.process(sample, &fx_frame);
-            sample = sample.tanh() * 0.5;
-            block_peak = block_peak.max(sample.abs());
+            let mut out = self.effects.process(sample, &fx_frame);
+            out.left = soft_limit(out.left);
+            out.right = soft_limit(out.right);
+            block_peak = block_peak.max(out.left.abs().max(out.right.abs()));
 
-            for output_sample in channel_samples {
-                *output_sample = sample;
+            let mut channels = channel_samples.into_iter();
+            if let Some(left) = channels.next() {
+                *left = out.left;
+            }
+            if let Some(right) = channels.next() {
+                *right = out.right;
             }
         }
 
