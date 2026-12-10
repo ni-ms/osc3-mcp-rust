@@ -104,7 +104,11 @@ impl ModulatedDelay {
     }
 
     /// Writes `sample` into the line and returns the blended output.
-    pub fn process(&mut self, sample: StereoSample, snapshot: &ModulatedDelaySnapshot) -> StereoSample {
+    pub fn process(
+        &mut self,
+        sample: StereoSample,
+        snapshot: &ModulatedDelaySnapshot,
+    ) -> StereoSample {
         if self.buffer_l.len() < 2 {
             return sample;
         }
@@ -132,11 +136,24 @@ impl ModulatedDelay {
             let base_phase = (self.phase + tap as f32 * 0.37).fract();
             let lfo_l = 0.5 + 0.5 * (base_phase * TAU).sin();
             let lfo_r = 0.5 + 0.5 * ((base_phase + 0.25).fract() * TAU).sin();
-            sum_l += read_buf(&self.buffer_l, self.write, self.base_ms + self.sweep_ms * depth * lfo_l, self.sample_rate);
-            sum_r += read_buf(&self.buffer_r, self.write, self.base_ms + self.sweep_ms * depth * lfo_r, self.sample_rate);
+            sum_l += read_buf(
+                &self.buffer_l,
+                self.write,
+                self.base_ms + self.sweep_ms * depth * lfo_l,
+                self.sample_rate,
+            );
+            sum_r += read_buf(
+                &self.buffer_r,
+                self.write,
+                self.base_ms + self.sweep_ms * depth * lfo_r,
+                self.sample_rate,
+            );
         }
         let inv = 1.0 / self.taps.max(1) as f32;
-        StereoSample { left: sum_l * inv, right: sum_r * inv }
+        StereoSample {
+            left: sum_l * inv,
+            right: sum_r * inv,
+        }
     }
 
     fn write_sample(&mut self, sample: StereoSample, wet: StereoSample, feedback: f32) {
@@ -158,7 +175,11 @@ fn read_buf(buffer: &[f32], write: usize, delay_ms: f32, sample_rate: f32) -> f3
     let max_delay = (len - 2) as f32;
     let delay = (delay_ms.max(0.0) * sample_rate / 1000.0).clamp(1.0, max_delay);
     let position = write as f32 - delay;
-    let position = if position < 0.0 { position + len as f32 } else { position };
+    let position = if position < 0.0 {
+        position + len as f32
+    } else {
+        position
+    };
     let index = position.floor() as usize % len;
     let next = (index + 1) % len;
     let fraction = position - position.floor();

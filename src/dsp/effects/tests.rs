@@ -8,7 +8,9 @@ use crate::params::EffectsParams;
 
 const SR: f32 = 48_000.0;
 
-fn ss(v: f32) -> StereoSample { StereoSample { left: v, right: v } }
+fn ss(v: f32) -> StereoSample {
+    StereoSample { left: v, right: v }
+}
 
 /// Deterministic white-ish noise in `[-1, 1]` (no RNG dependency).
 fn white(index: usize) -> f32 {
@@ -152,7 +154,6 @@ fn reverb_tail_decays_after_the_input_stops() {
     );
 }
 
-
 #[test]
 fn pingpong_delay_crosses_channels() {
     let mut chain = EffectsChain::new(SR);
@@ -168,7 +169,13 @@ fn pingpong_delay_crosses_channels() {
     frame.delay.mix = 1.0;
 
     // Impulse on left only.
-    let out0 = chain.process(StereoSample { left: 1.0, right: 0.0 }, &frame);
+    let out0 = chain.process(
+        StereoSample {
+            left: 1.0,
+            right: 0.0,
+        },
+        &frame,
+    );
     // 10ms at 48kHz = 480 samples. First echo returns on left (stored there),
     // but feedback crosses to right, so the second echo appears on right.
     let mut right_energy = 0.0f32;
@@ -181,7 +188,10 @@ fn pingpong_delay_crosses_channels() {
         }
     }
     assert!(out0.left.is_finite());
-    assert!(right_energy > left_energy, "ping-pong should cross feedback to right: r={right_energy} l={left_energy}");
+    assert!(
+        right_energy > left_energy,
+        "ping-pong should cross feedback to right: r={right_energy} l={left_energy}"
+    );
 }
 
 #[test]

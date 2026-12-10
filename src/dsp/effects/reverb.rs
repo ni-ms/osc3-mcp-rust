@@ -107,14 +107,24 @@ struct ReverbTank {
 impl ReverbTank {
     fn new(comb_tuning: &[usize; 8], allpass_tuning: &[usize; 4], scale: f32) -> Self {
         Self {
-            combs: comb_tuning.iter().map(|&t| Comb::new(scaled(t, scale))).collect(),
-            allpasses: allpass_tuning.iter().map(|&t| Allpass::new(scaled(t, scale))).collect(),
+            combs: comb_tuning
+                .iter()
+                .map(|&t| Comb::new(scaled(t, scale)))
+                .collect(),
+            allpasses: allpass_tuning
+                .iter()
+                .map(|&t| Allpass::new(scaled(t, scale)))
+                .collect(),
         }
     }
 
     fn reset(&mut self) {
-        for comb in &mut self.combs { comb.reset(); }
-        for allpass in &mut self.allpasses { allpass.reset(); }
+        for comb in &mut self.combs {
+            comb.reset();
+        }
+        for allpass in &mut self.allpasses {
+            allpass.reset();
+        }
     }
 
     fn process(&mut self, input: f32, feedback: f32, damp: f32) -> f32 {

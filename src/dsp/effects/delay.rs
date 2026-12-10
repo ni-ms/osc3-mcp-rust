@@ -76,8 +76,18 @@ impl Delay {
         if self.buffer_l.len() < 2 || self.buffer_r.len() < 2 {
             return sample;
         }
-        let delayed_l = read_buf(&self.buffer_l, self.write, snapshot.time_ms, self.sample_rate);
-        let delayed_r = read_buf(&self.buffer_r, self.write, snapshot.time_ms, self.sample_rate);
+        let delayed_l = read_buf(
+            &self.buffer_l,
+            self.write,
+            snapshot.time_ms,
+            self.sample_rate,
+        );
+        let delayed_r = read_buf(
+            &self.buffer_r,
+            self.write,
+            snapshot.time_ms,
+            self.sample_rate,
+        );
         let feedback = snapshot.feedback.clamp(0.0, 0.95);
 
         let (fb_l, fb_r) = if snapshot.pingpong {
@@ -106,9 +116,14 @@ impl Delay {
 /// Linearly interpolated read `time_ms` behind `write` in `buffer`.
 fn read_buf(buffer: &[f32], write: usize, time_ms: f32, sample_rate: f32) -> f32 {
     let len = buffer.len();
-    let delay = (time_ms.clamp(1.0, MAX_DELAY_MS) * sample_rate / 1000.0).clamp(1.0, (len - 2) as f32);
+    let delay =
+        (time_ms.clamp(1.0, MAX_DELAY_MS) * sample_rate / 1000.0).clamp(1.0, (len - 2) as f32);
     let position = write as f32 - delay;
-    let position = if position < 0.0 { position + len as f32 } else { position };
+    let position = if position < 0.0 {
+        position + len as f32
+    } else {
+        position
+    };
     let index = position.floor() as usize % len;
     let next = (index + 1) % len;
     let fraction = position - position.floor();

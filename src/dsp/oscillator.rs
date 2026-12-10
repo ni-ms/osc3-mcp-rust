@@ -8,7 +8,10 @@ pub(crate) struct StereoSample {
 }
 
 impl StereoSample {
-    pub const ZERO: Self = Self { left: 0.0, right: 0.0 };
+    pub const ZERO: Self = Self {
+        left: 0.0,
+        right: 0.0,
+    };
 
     #[inline]
     pub fn add_assign(&mut self, other: Self) {
@@ -97,10 +100,14 @@ impl UnisonOscillator {
             let phase0 = self.voices[0].phase;
             let current_phase = phase0 + phase_offset * TAU;
             let dt = (base_freq / sample_rate).abs();
-            let sample = generate_waveform_aa(waveform, current_phase, dt, &mut self.voices[0].tri_state);
+            let sample =
+                generate_waveform_aa(waveform, current_phase, dt, &mut self.voices[0].tri_state);
 
             self.voices[0].phase = wrap_phase(phase0 + phase_incr);
-            let s = StereoSample { left: sample, right: sample };
+            let s = StereoSample {
+                left: sample,
+                right: sample,
+            };
             return s;
         }
 
