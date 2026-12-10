@@ -213,6 +213,7 @@ fn cancelling_shared_client_body_wait_suppresses_late_reply_and_parameter_comman
                             cfg: &cfg,
                             ticket,
                             client: &client,
+                            locked: vec![],
                         },
                         vec![],
                     )
@@ -307,6 +308,7 @@ fn cancelling_a_pending_tool_call_ends_chat_and_audio_match_without_a_reply() {
                             cfg: &cfg,
                             ticket,
                             client: &services.client,
+                            locked: vec![],
                         },
                         vec![],
                     )

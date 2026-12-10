@@ -479,6 +479,7 @@ pub struct ConversationContext<'a> {
     pub cfg: &'a AiConfig,
     pub ticket: JobTicket,
     pub client: &'a reqwest::Client,
+    pub locked: Vec<String>,
 }
 
 /// Run a full request/response exchange, executing any tool calls in-plugin and
@@ -492,6 +493,7 @@ pub async fn run_conversation(ctx: ConversationContext<'_>, convo: Vec<(Role, St
         cfg,
         ticket,
         client,
+        locked,
     } = ctx;
     // Seed the conversation: system prompt + the visible chat history (skip the
     // tool log lines, which aren't part of the model-visible turn structure).
@@ -501,7 +503,8 @@ pub async fn run_conversation(ctx: ConversationContext<'_>, convo: Vec<(Role, St
         messages.push(json!({ "role": role_str(*role), "content": text }));
     }
 
-    let executor = tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::Chat);
+    let executor =
+        tools::ToolExecutor::new(params, &ticket, tools::CommandTarget::Chat).with_locked(locked);
     let options = RoundOptions {
         client,
         cfg,

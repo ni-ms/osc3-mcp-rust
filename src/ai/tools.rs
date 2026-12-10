@@ -86,6 +86,105 @@ impl ToolCommand {
     }
 }
 
+fn display_value(v: crate::parameter_access::ParameterValue) -> String {
+    v.display()
+}
+
+fn explain_change(
+    name: &str,
+    before: crate::parameter_access::ParameterValue,
+    after: crate::parameter_access::ParameterValue,
+) -> &'static str {
+    use crate::parameter_access::ParameterValue as V;
+    let dir = match (before, after) {
+        (V::Float(b), V::Float(a)) => {
+            if (a - b).abs() < 1.0e-6 {
+                0
+            } else if a > b {
+                1
+            } else {
+                -1
+            }
+        }
+        (V::Int(b), V::Int(a)) => {
+            if a == b {
+                0
+            } else if a > b {
+                1
+            } else {
+                -1
+            }
+        }
+        (V::Bool(b), V::Bool(a)) => {
+            if a == b {
+                0
+            } else if a {
+                1
+            } else {
+                -1
+            }
+        }
+        _ => 0,
+    };
+    match (name, dir) {
+        (_, 0) => "no effective change",
+        ("filter_cutoff", 1) => "opened filter for a brighter sound",
+        ("filter_cutoff", -1) => "lowered filter for a darker sound",
+        ("filter_resonance", 1) => "increased resonance for more emphasis",
+        ("filter_resonance", -1) => "reduced resonance for a smoother tone",
+        ("filter_drive", 1) => "added filter drive for more edge",
+        ("filter_drive", -1) => "reduced drive for a cleaner tone",
+        ("filter_env_amount", 1) => "more filter-envelope movement",
+        ("filter_env_amount", -1) => "less filter-envelope movement",
+        ("attack", 1) | ("filter_attack", 1) => "slower attack for a softer onset",
+        ("attack", -1) | ("filter_attack", -1) => "faster attack for a snappier hit",
+        ("decay", 1) | ("filter_decay", 1) => "longer decay",
+        ("decay", -1) | ("filter_decay", -1) => "shorter decay",
+        ("sustain", 1) | ("filter_sustain", 1) => "higher sustain level",
+        ("sustain", -1) | ("filter_sustain", -1) => "lower sustain level",
+        ("release", 1) | ("filter_release", 1) => "longer release tail",
+        ("release", -1) | ("filter_release", -1) => "shorter release tail",
+        (n, 1) if n.contains("gain") || n.contains("volume") => "increased level",
+        (n, -1) if n.contains("gain") || n.contains("volume") => "decreased level",
+        (n, 1) if n.contains("detune") => "increased detune for more width/movement",
+        (n, -1) if n.contains("detune") => "reduced detune for a tighter sound",
+        (n, 1) if n.contains("unison_voices") => "more unison voices for thickness",
+        (n, -1) if n.contains("unison_voices") => "fewer unison voices for a tighter sound",
+        (n, 1) if n.contains("unison_blend") => "more unison blend",
+        (n, -1) if n.contains("unison_blend") => "less unison blend",
+        (n, 1) if n.ends_with("_mix") => "increased effect mix",
+        (n, -1) if n.ends_with("_mix") => "decreased effect mix",
+        (n, 1) if n.ends_with("_on") => "enabled effect",
+        (n, -1) if n.ends_with("_on") => "disabled effect",
+        (n, 1) if n.contains("feedback") || n.contains("_fb") => "increased feedback",
+        (n, -1) if n.contains("feedback") || n.contains("_fb") => "reduced feedback",
+        (n, 1) if n.contains("rate") => "faster modulation rate",
+        (n, -1) if n.contains("rate") => "slower modulation rate",
+        (n, 1) if n.contains("depth") => "deeper modulation",
+        (n, -1) if n.contains("depth") => "shallower modulation",
+        (n, _) if n.contains("waveform") || n.contains("mode") => "changed timbre character",
+        (n, 1) if n.contains("octave") => "raised octave",
+        (n, -1) if n.contains("octave") => "lowered octave",
+        (_, 1) => "increased value",
+        (_, -1) => "decreased value",
+        _ => "updated value",
+    }
+}
+
+fn diff_line(
+    name: &str,
+    before: crate::parameter_access::ParameterValue,
+    after: crate::parameter_access::ParameterValue,
+) -> String {
+    let why = explain_change(name, before, after);
+    format!(
+        "{}: {} -> {} ({why})",
+        name,
+        display_value(before),
+        display_value(after)
+    )
+}
+
 /// Poll cancellation while preserving the same pending future. A timeout drops
 /// it, cancelling request/header/body waits rather than leaving detached work.
 pub(crate) async fn bounded<T>(
@@ -198,6 +297,7 @@ pub struct ToolExecutor<'a> {
     target: CommandTarget,
     unresolved: bool,
     presets_dir: Option<std::path::PathBuf>,
+    locked: std::collections::BTreeSet<String>,
     #[cfg(test)]
     observe: Option<Arc<dyn Fn() -> preset::PresetData + Send + Sync>>,
 }
@@ -210,9 +310,19 @@ impl<'a> ToolExecutor<'a> {
             target,
             unresolved: false,
             presets_dir: None,
+            locked: std::collections::BTreeSet::new(),
             #[cfg(test)]
             observe: None,
         }
+    }
+
+    pub fn with_locked(mut self, locked: impl IntoIterator<Item = String>) -> Self {
+        self.locked = locked.into_iter().collect();
+        self
+    }
+
+    fn is_locked(&self, name: &str) -> bool {
+        self.locked.contains(name)
     }
 
     fn read_state(&self) -> Value {
@@ -311,18 +421,39 @@ impl<'a> ToolExecutor<'a> {
         parameter: &str,
         value: &Value,
     ) -> Value {
+        if self.is_locked(parameter) {
+            let before = crate::parameter_access::ParameterId::from_name(parameter)
+                .map(|id| id.read_effective(self.params));
+            self.target.log(
+                proxy,
+                self.ticket,
+                format!("🔒 {parameter} is locked; skipped"),
+            );
+            let mut result =
+                CommandOutcome::Failed(format!("parameter '{parameter}' is locked")).value();
+            result["parameter"] = Value::String(parameter.to_string());
+            if let Some(before) = before {
+                result["kept"] = before.to_json();
+            }
+            return result;
+        }
         let write = match ParameterWrite::new(self.params, parameter, value) {
             Ok(write) => write,
             Err(error) => return CommandOutcome::Failed(error).value(),
         };
+        let before = write.id().read_effective(self.params);
+        let after = write.parsed();
         let outcome = self.apply(proxy, vec![write]).await;
         self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
         if outcome == CommandOutcome::Applied {
-            self.target
-                .log(proxy, self.ticket, format!("🎛 {parameter} → {value}"));
+            let line = diff_line(parameter, before, after);
+            self.target.log(proxy, self.ticket, format!("🎛 {line}"));
         }
         let mut result = outcome.value();
         result["parameter"] = Value::String(parameter.to_string());
+        result["before"] = before.to_json();
+        result["after"] = after.to_json();
+        result["why"] = Value::String(explain_change(parameter, before, after).to_string());
         result
     }
 
@@ -338,14 +469,56 @@ impl<'a> ToolExecutor<'a> {
             Ok(writes) => writes,
             Err(error) => return CommandOutcome::Failed(error).value(),
         };
-        let outcome = self.apply(proxy, writes).await;
+        let mut skipped_locked = Vec::new();
+        let mut filtered = Vec::new();
+        let mut diffs: Vec<String> = Vec::new();
+        for write in writes {
+            if self.is_locked(write.name()) {
+                skipped_locked.push(write.name().to_string());
+                continue;
+            }
+            let before = write.id().read_effective(self.params);
+            let after = write.parsed();
+            if before.to_json() != after.to_json() {
+                diffs.push(diff_line(write.name(), before, after));
+            }
+            filtered.push(write);
+        }
+        if filtered.is_empty() {
+            self.target.log(
+                proxy,
+                self.ticket,
+                format!("🔒 preset '{name}' not applied (all changed params locked)"),
+            );
+            return CommandOutcome::Failed("all preset parameters are locked".into()).value();
+        }
+        let outcome = self.apply(proxy, filtered).await;
         self.unresolved = matches!(outcome, CommandOutcome::TimedOut(_));
         if outcome == CommandOutcome::Applied {
             self.target
                 .log(proxy, self.ticket, format!("📂 loaded preset '{name}'"));
+            for line in diffs.iter().take(12) {
+                self.target.log(proxy, self.ticket, format!("  • {line}"));
+            }
+            if diffs.len() > 12 {
+                self.target.log(
+                    proxy,
+                    self.ticket,
+                    format!("  • …and {} more changes", diffs.len() - 12),
+                );
+            }
+            if !skipped_locked.is_empty() {
+                self.target.log(
+                    proxy,
+                    self.ticket,
+                    format!("🔒 locked (kept): {}", skipped_locked.join(", ")),
+                );
+            }
         }
         let mut result = outcome.value();
         result["name"] = Value::String(name.to_string());
+        result["changes"] = json!(diffs.len());
+        result["locked_skipped"] = json!(skipped_locked);
         result
     }
 }

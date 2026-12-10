@@ -106,6 +106,7 @@ fn cancelled_conversation_sends_no_request_or_events() {
             cfg: &AiConfig::default(),
             ticket,
             client: &reqwest::Client::new(),
+            locked: vec![],
         },
         vec![],
     ));
@@ -133,6 +134,7 @@ fn conversation(responses: Vec<(u16, String)>) -> (Vec<Value>, Vec<String>, usiz
                 cfg: &cfg,
                 ticket,
                 client: &reqwest::Client::new(),
+                locked: vec![],
             },
             vec![
                 (Role::User, "make a bass".into()),
