@@ -831,15 +831,16 @@ struct WaveformView {
 impl WaveformView {
     fn new(cx: &mut Context) -> Handle<'_, Self> {
         Self { dragging: None }
-            .build(cx, |cx| {
-                let timer = cx.add_timer(Duration::from_millis(33), None, |cx, action| {
-                    if let TimerAction::Tick(_) = action {
-                        cx.needs_redraw();
-                    }
-                });
-                cx.start_timer(timer);
-            })
+            // Redraw when the drawn state changes. Do not start a vizia timer
+            // here: with another timer (the output meter) already running,
+            // `start_timer` spins forever in `modify_timer` and freezes the UI.
+            .build(cx, |_| {})
             .class("ac-wave-view")
+            .bind(AudioCopyState::peaks.map(|p| p.len()), |mut h, _| h.needs_redraw())
+            .bind(AudioCopyState::trim.map(|t| (t.start, t.end)), |mut h, _| h.needs_redraw())
+            .bind(AudioCopyState::preview_position, |mut h, _| h.needs_redraw())
+            .bind(AudioCopyState::preview_playing, |mut h, _| h.needs_redraw())
+            .bind(AudioCopyState::generation.map(|g| g.0), |mut h, _| h.needs_redraw())
     }
 
     fn sample_to_x(x: f32, w: f32, sample: usize, total: usize) -> f32 {
@@ -1066,12 +1067,19 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 .class("ac-info")
                 .width(Pixels(40.0));
 
-            {
-                let meter = AudioCopyState::capture_meter.get(cx);
-                crate::ui::meter::Meter::new(cx, meter)
-                    .width(Pixels(72.0))
-                    .height(Pixels(8.0));
-            }
+            // Recording level, driven by the 50 ms capture poll. Not a
+            // `Meter`: a second vizia timer next to the header meter's makes
+            // `start_timer` spin forever and freezes the editor.
+            HStack::new(cx, |cx| {
+                Element::new(cx)
+                    .height(Stretch(1.0))
+                    .width(AudioCopyState::capture_peak.map(|p| Percentage(p.clamp(0.0, 1.0) * 100.0)))
+                    .background_color(Color::rgb(98, 65, 184));
+            })
+            .width(Pixels(72.0))
+            .height(Pixels(8.0))
+            .background_color(Color::rgb(77, 65, 104))
+            .corner_radius(Pixels(4.0));
 
             Label::new(cx, "Source").class("ac-caption");
             Dropdown::new(
@@ -1339,5 +1347,30 @@ mod tests {
         state.trim = TrimRange { start: 100, end: 200 };
         change(&mut state, AudioCopyEvent::ResetTrim);
         assert_eq!(state.trim, TrimRange::full(2048));
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+    use vizia_plug::vizia::{backend::BackendContext, events::EventManager};
+
+    /// Regression: the panel used to start a second vizia timer, which hangs
+    /// forever inside vizia's `modify_timer` once another timer is running.
+    #[test]
+    fn panel_builds_next_to_running_meter() {
+        let mut backend = BackendContext::new(Context::new());
+        let cx = backend.context();
+        cx.windows.insert(Entity::root(), Default::default());
+        AudioCopyState::new(
+            Arc::new(SineParams::default()),
+            PreviewPlayer::channel().0,
+            Arc::new(EditorServices::default()),
+        )
+        .build(cx);
+        crate::ui::meter::Meter::new(cx, Arc::new(crate::ui::meter::PeakMeter::new()));
+        audio_copy_panel(cx);
+        audio_copy_panel(cx);
+        EventManager::new().flush_events(backend.context(), |_| {});
     }
 }
