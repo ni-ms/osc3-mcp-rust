@@ -98,6 +98,12 @@ pub const CHAT_STYLES: &str = r#"
         corner-radius: 4px;
         text-wrap: wrap;
     }
+    .chat-transcript > scroll-content {
+        width: 1s;
+        height: auto;
+        min-width: 0px;
+        min-height: 100%;
+    }
     .chat-transcript {
         width: 1s;
         height: 1s;
@@ -121,7 +127,6 @@ pub const CHAT_STYLES: &str = r#"
     .msg-row-ai { alignment: left; }
     .msg-row-tool { alignment: left; }
     .bubble {
-        max-width: 75%;
         min-width: 0px;
         gap: 4px;
         padding: 9px 12px;
@@ -155,7 +160,6 @@ pub const CHAT_STYLES: &str = r#"
     .msg-text-user { color: #ffffff; }
     .msg-text-ai { color: #261d40; }
     .tool-card {
-        max-width: 82%;
         min-width: 0px;
         gap: 2px;
         padding: 6px 10px;
@@ -684,7 +688,9 @@ fn actions_menu(cx: &mut Context) {
         },
     )
     .show_arrow(false)
-    .placement(Placement::Bottom);
+    .placement(Placement::BottomEnd)
+    .width(Pixels(84.0))
+    .height(Pixels(26.0));
 }
 
 fn menu_item<F>(cx: &mut Context, label: &'static str, make: F)
@@ -730,61 +736,10 @@ fn chat_transcript(cx: &mut Context) -> Entity {
                     })
                     .class("empty-state");
                 } else {
-                    List::new(cx, ChatState::messages, |cx, _, item| {
-                        let msg = item.get(cx);
-                        match msg.role {
-                            Role::Tool => {
-                                HStack::new(cx, |cx| {
-                                    VStack::new(cx, |cx| {
-                                        Label::new(cx, "change").class("tool-role");
-                                        Label::new(cx, item.map(|m| m.text.clone()))
-                                            .class("tool-text")
-                                            .width(Stretch(1.0))
-                                            .min_width(Pixels(0.0));
-                                    })
-                                    .class("tool-card")
-                                    .width(Auto)
-                                    .max_width(Percentage(82.0));
-                                })
-                                .class("msg-row")
-                                .class("msg-row-tool");
-                            }
-                            Role::User => {
-                                HStack::new(cx, |cx| {
-                                    VStack::new(cx, |cx| {
-                                        Label::new(cx, "You").class("msg-role").class("msg-role-user");
-                                        Label::new(cx, item.map(|m| m.text.clone()))
-                                            .class("msg-text")
-                                            .class("msg-text-user")
-                                            .width(Stretch(1.0))
-                                            .min_width(Pixels(0.0));
-                                    })
-                                    .class("bubble")
-                                    .class("bubble-user")
-                                    .width(Auto)
-                                    .max_width(Percentage(75.0));
-                                })
-                                .class("msg-row")
-                                .class("msg-row-user");
-                            }
-                            Role::Assistant => {
-                                HStack::new(cx, |cx| {
-                                    VStack::new(cx, |cx| {
-                                        Label::new(cx, "AI").class("msg-role").class("msg-role-ai");
-                                        Label::new(cx, item.map(|m| m.text.clone()))
-                                            .class("msg-text")
-                                            .class("msg-text-ai")
-                                            .width(Stretch(1.0))
-                                            .min_width(Pixels(0.0));
-                                    })
-                                    .class("bubble")
-                                    .class("bubble-ai")
-                                    .width(Auto)
-                                    .max_width(Percentage(75.0));
-                                })
-                                .class("msg-row")
-                                .class("msg-row-ai");
-                            }
+                    let messages = cx.data::<ChatState>().map(|c| c.messages.clone()).unwrap_or_default();
+                    VStack::new(cx, move |cx| {
+                        for msg in messages.iter() {
+                            message_row(cx, msg.role, msg.text.clone());
                         }
                     })
                     .class("msg-list")
@@ -802,11 +757,48 @@ fn chat_transcript(cx: &mut Context) -> Entity {
     .entity()
 }
 
+/// One transcript row. Bubbles take three quarters of the row and a spacer
+/// takes the rest, so text wraps at a real width instead of collapsing to the
+/// narrowest word (an `Auto`-width bubble around a stretched label does that).
+fn message_row(cx: &mut Context, role: Role, text: String) {
+    let (role_label, bubble_class, text_class, user) = match role {
+        Role::User => ("You", "bubble-user", "msg-text-user", true),
+        Role::Assistant => ("AI", "bubble-ai", "msg-text-ai", false),
+        Role::Tool => ("change", "tool-card", "tool-text", false),
+    };
+    HStack::new(cx, move |cx| {
+        if user {
+            Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
+        }
+        VStack::new(cx, move |cx| {
+            Label::new(cx, role_label)
+                .class(if role == Role::Tool { "tool-role" } else { "msg-role" })
+                .class(if user { "msg-role-user" } else { "msg-role-ai" });
+            Label::new(cx, text.as_str())
+                .class("msg-text")
+                .class(text_class)
+                .width(Stretch(1.0))
+                .min_width(Pixels(0.0));
+        })
+        .class(if role == Role::Tool { "tool-card" } else { "bubble" })
+        .class(bubble_class)
+        .width(Stretch(3.0))
+        .height(Auto)
+        .min_width(Pixels(0.0));
+        if !user {
+            Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
+        }
+    })
+    .class("msg-row")
+    .height(Auto);
+}
+
 /// Disposable view binding the model installed at editor scope.
 pub fn chat_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             Label::new(cx, "AI SYNTH AGENT").class("chat-title");
+            Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
             actions_menu(cx);
             Button::new(cx, |cx| Label::new(cx, "Clear"))
                 .on_press(|cx| cx.emit(ChatEvent::Clear))

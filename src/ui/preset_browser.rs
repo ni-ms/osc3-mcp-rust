@@ -17,10 +17,14 @@ pub struct PresetBrowserState {
     save_category: String,
     save_tags: String,
     busy: bool,
+    loaded: bool,
+    refreshing: bool,
 }
 
 pub enum PresetBrowserEvent {
     Refresh,
+    /// Sent each time the tab is built; scans only the first time.
+    EnsureLoaded,
     EntriesLoaded(Vec<PresetEntry>),
     SearchChanged(String),
     CategoryFilterChanged(String),
@@ -50,6 +54,8 @@ impl PresetBrowserState {
             save_category: String::new(),
             save_tags: String::new(),
             busy: false,
+            loaded: false,
+            refreshing: false,
         }
     }
 
@@ -149,9 +155,20 @@ impl Model for PresetBrowserState {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|event, _| match event {
             PresetBrowserEvent::Refresh => {
-                Self::spawn_refresh(cx);
+                if !self.refreshing {
+                    self.refreshing = true;
+                    Self::spawn_refresh(cx);
+                }
+            }
+            PresetBrowserEvent::EnsureLoaded => {
+                if !self.loaded && !self.refreshing {
+                    self.refreshing = true;
+                    Self::spawn_refresh(cx);
+                }
             }
             PresetBrowserEvent::EntriesLoaded(entries) => {
+                self.loaded = true;
+                self.refreshing = false;
                 self.entries = entries.clone();
                 self.status = format!("{} presets", self.entries.len());
                 self.busy = false;
@@ -254,8 +271,9 @@ fn categories_for(entries: &[PresetEntry]) -> Vec<String> {
 }
 
 pub fn preset_browser_panel(cx: &mut Context) {
-    // Trigger initial scan once the view is built.
-    cx.emit(PresetBrowserEvent::Refresh);
+    // Scan once; rebuilding the tab must not start another scan, or a
+    // rebuild on load would loop forever.
+    cx.emit(PresetBrowserEvent::EnsureLoaded);
 
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
