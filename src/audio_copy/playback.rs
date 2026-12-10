@@ -14,7 +14,7 @@
 use nice_plug::buffer::Buffer;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Fixed audition gain, preserving the original playback behavior.
@@ -42,8 +42,11 @@ struct PreviewClip {
 
 enum PreviewAction {
     Start(PreviewClip),
-    #[cfg(test)]
+    /// Restart the current clip from the beginning.
     Play,
+    /// Continue playing from the current position.
+    Resume,
+    Pause,
     Stop,
 }
 
@@ -58,11 +61,32 @@ struct PreviewControl {
     generation: u64,
 }
 
+/// Lock-free playback state published by the audio callback for the UI.
+struct SharedPlayback {
+    /// Source-frame position (index into the clip samples).
+    position: AtomicU64,
+    clip_len: AtomicU64,
+    sample_rate: AtomicU32,
+    playing: AtomicU32,
+}
+
+impl SharedPlayback {
+    fn new() -> Self {
+        Self {
+            position: AtomicU64::new(0),
+            clip_len: AtomicU64::new(0),
+            sample_rate: AtomicU32::new(1),
+            playing: AtomicU32::new(0),
+        }
+    }
+}
+
 /// UI-facing command producer. The mutex only serializes control submissions;
 /// the audio callback never acquires it.
 pub struct PreviewPlayer {
     control: Mutex<PreviewControl>,
     shutdown_generation: Arc<AtomicU64>,
+    shared: Arc<SharedPlayback>,
 }
 
 /// Owned by the plugin and used exclusively through a mutable callback borrow.
@@ -71,10 +95,14 @@ pub struct PreviewPlayback {
     commands: Consumer<PreviewCommand>,
     retired: Producer<PreviewClip>,
     shutdown_generation: Arc<AtomicU64>,
+    shared: Arc<SharedPlayback>,
     clip: Option<PreviewClip>,
     pending: Option<PreviewCommand>,
     generation: PreviewGeneration,
+    /// Output-frame cursor (advanced once per output sample).
     position: usize,
+    /// Last known source-sample index, for UI playhead.
+    source_position: usize,
     playing: bool,
 }
 
@@ -84,6 +112,7 @@ impl PreviewPlayer {
         let (commands_tx, commands_rx) = RingBuffer::new(QUEUE_CAPACITY);
         let (retired_tx, retired_rx) = RingBuffer::new(QUEUE_CAPACITY);
         let shutdown_generation = Arc::new(AtomicU64::new(0));
+        let shared = Arc::new(SharedPlayback::new());
         (
             Arc::new(Self {
                 control: Mutex::new(PreviewControl {
@@ -92,15 +121,18 @@ impl PreviewPlayer {
                     generation: 0,
                 }),
                 shutdown_generation: shutdown_generation.clone(),
+                shared: shared.clone(),
             }),
             PreviewPlayback {
                 commands: commands_rx,
                 retired: retired_tx,
                 shutdown_generation,
+                shared,
                 clip: None,
                 pending: None,
                 generation: PreviewGeneration(0),
                 position: 0,
+                source_position: 0,
                 playing: false,
             },
         )
@@ -119,11 +151,18 @@ impl PreviewPlayer {
     }
 
     /// Replay the current clip from the beginning at the next block boundary.
-    /// Production UI replay uses `audition` with the selected stem's coherent
-    /// sample/rate payload; this transport command exercises retained playback.
-    #[cfg(test)]
     pub fn play(&self) -> Result<PreviewGeneration, PreviewQueueFull> {
         self.submit(PreviewAction::Play)
+    }
+
+    /// Pause playback, keeping position for a later resume.
+    pub fn pause(&self) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.submit(PreviewAction::Pause)
+    }
+
+    /// Resume paused playback from the current position.
+    pub fn resume(&self) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.submit(PreviewAction::Resume)
     }
 
     /// Stop at the next block boundary. Commands behind a replacement waiting
@@ -143,10 +182,25 @@ impl PreviewPlayer {
         control.generation = control.generation.wrapping_add(1);
         self.shutdown_generation
             .store(control.generation, Ordering::Release);
+        self.shared.playing.store(0, Ordering::Release);
+        self.shared.position.store(0, Ordering::Release);
         // Only the callback may consume the command endpoint. It retires
         // superseded queued payloads while this cutoff guarantees silence,
         // even if a payload must remain pending due to retirement saturation.
         Self::reclaim_control(&mut control);
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.shared.playing.load(Ordering::Relaxed) != 0
+    }
+
+    /// Current playback position as a source-sample index.
+    pub fn position_samples(&self) -> usize {
+        self.shared.position.load(Ordering::Relaxed) as usize
+    }
+
+    pub fn clip_len_samples(&self) -> usize {
+        self.shared.clip_len.load(Ordering::Relaxed) as usize
     }
 
     fn submit(&self, action: PreviewAction) -> Result<PreviewGeneration, PreviewQueueFull> {
@@ -188,6 +242,25 @@ impl PreviewPlayer {
 }
 
 impl PreviewPlayback {
+    fn publish_state(&self) {
+        self.shared
+            .position
+            .store(self.source_position as u64, Ordering::Relaxed);
+        self.shared
+            .playing
+            .store(u32::from(self.playing), Ordering::Relaxed);
+        if let Some(clip) = &self.clip {
+            self.shared
+                .clip_len
+                .store(clip.samples.len() as u64, Ordering::Relaxed);
+            self.shared
+                .sample_rate
+                .store(clip.sample_rate.max(1), Ordering::Relaxed);
+        } else {
+            self.shared.clip_len.store(0, Ordering::Relaxed);
+        }
+    }
+
     fn consume_commands(&mut self) {
         let shutdown = self.shutdown_generation.load(Ordering::Acquire);
         if self.generation.0 <= shutdown {
@@ -225,13 +298,20 @@ impl PreviewPlayback {
                     // `self.clip` was moved into retirement above.
                     self.clip = Some(clip);
                     self.position = 0;
+                    self.source_position = 0;
                     self.playing = true;
                 }
-                #[cfg(test)]
                 PreviewAction::Play => {
                     self.position = 0;
+                    self.source_position = 0;
                     self.playing = true;
                 }
+                PreviewAction::Resume => {
+                    if self.clip.is_some() {
+                        self.playing = true;
+                    }
+                }
+                PreviewAction::Pause => self.playing = false,
                 PreviewAction::Stop => self.playing = false,
             }
         }
@@ -242,6 +322,7 @@ impl PreviewPlayback {
     pub fn mix_into(&mut self, buffer: &mut Buffer, host_sr: f32) {
         self.consume_commands();
         self.mix_loaded(buffer, host_sr);
+        self.publish_state();
     }
 
     fn mix_loaded(&mut self, buffer: &mut Buffer, host_sr: f32) {
@@ -263,8 +344,10 @@ impl PreviewPlayback {
             if src >= clip.samples.len() {
                 self.playing = false;
                 self.position = 0;
+                self.source_position = 0;
                 return;
             }
+            self.source_position = src;
             let sample = clip.samples[src] * PREVIEW_GAIN;
             for out in channel_samples {
                 *out += sample;
