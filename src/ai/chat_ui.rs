@@ -15,6 +15,10 @@ use vizia_plug::vizia::prelude::*;
 // stack spacing and `corner-radius` for rounded corners, or layout collapses.
 pub const CHAT_STYLES: &str = r#"
     .chat-root {
+        width: 1s;
+        height: 1s;
+        min-width: 0px;
+        min-height: 0px;
         padding: 12px;
         gap: 10px;
         background-color: #eeeafa;

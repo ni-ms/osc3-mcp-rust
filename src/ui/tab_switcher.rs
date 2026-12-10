@@ -152,7 +152,9 @@ impl TabSwitcher {
                 VStack::new(cx, |cx| {
                     content_builder(cx, &active_id, active_index);
                 })
-                .class("tabcontent");
+                .class("tabcontent")
+                .width(Stretch(1.0))
+                .height(Stretch(1.0));
             },
         );
     }

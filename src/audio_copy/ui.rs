@@ -24,11 +24,15 @@ use super::{analyze, cloud, separate};
 
 pub const AUDIO_COPY_STYLES: &str = r#"
     .ac-root {
+        width: 1s;
+        height: 1s;
+        min-width: 0px;
+        min-height: 0px;
         padding: 12px;
         gap: 10px;
         background-color: #eeeafa;
     }
-    .ac-header { height: 26px; gap: 8px; alignment: center; }
+    .ac-header { width: 1s; height: 26px; gap: 8px; alignment: center; }
     .ac-title {
         color: #261d40;
         font-size: 12px;
@@ -67,25 +71,29 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         alignment: center;
     }
     .ac-engine.selected { background-color: #6241b8; color: #ffffff; }
-    .ac-row { gap: 8px; height: 26px; alignment: center; }
+    .ac-row { width: 1s; gap: 8px; height: 26px; alignment: center; }
     .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
-    .ac-info { color: #514664; font-size: 10px; height: 14px; alignment: left; }
-    .ac-status { color: #534083; font-size: 10px; height: 14px; alignment: left; }
+    .ac-info { width: 1s; color: #514664; font-size: 10px; height: 14px; alignment: left; }
+    .ac-status { width: 1s; color: #534083; font-size: 10px; height: 14px; alignment: left; }
     .ac-list {
+        width: 1s;
         height: 1s;
+        min-width: 0px;
+        min-height: 0px;
         background-color: #faf8ff;
         border: 1px solid #b6accf;
         corner-radius: 6px;
         padding: 8px;
     }
     .ac-stemrow {
+        width: 1s;
         gap: 8px;
         height: 30px;
         alignment: center;
         padding-left: 4px;
         padding-right: 4px;
     }
-    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; }
+    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; min-width: 0px; }
     .ac-smallbtn, .ac-smallbtn-primary {
         height: 22px;
         corner-radius: 4px;

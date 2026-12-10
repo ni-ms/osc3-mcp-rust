@@ -621,6 +621,8 @@ pub(crate) fn create(
                     }
                     _ => {}
                 })
+                .width(Stretch(1.0))
+                .height(Stretch(1.0))
                 .gap(Pixels(8.0))
                 .padding(Pixels(10.0));
             });
