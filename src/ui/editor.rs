@@ -567,11 +567,11 @@ pub(crate) fn create(
 
         VStack::new(cx, move |cx| {
             let main_tabs = vec![
-                TabDefinition::new("synth", "Synth").with_flex(),
-                TabDefinition::new("effects", "Effects").with_flex(),
-                TabDefinition::new("presets", "Presets").with_flex(),
-                TabDefinition::new("ai", "AI Assist").with_flex(),
-                TabDefinition::new("audio_copy", "Audio Copy").with_flex(),
+                TabDefinition::new("synth", "Synth").with_width(70.0),
+                TabDefinition::new("effects", "Effects").with_width(84.0),
+                TabDefinition::new("presets", "Presets").with_width(84.0),
+                TabDefinition::new("ai", "AI Assist").with_width(96.0),
+                TabDefinition::new("audio_copy", "Audio Copy").with_width(108.0),
             ];
 
             super::tab_switcher::TabSwitcherData::new(main_tabs).build(cx);

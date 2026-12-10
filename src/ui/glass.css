@@ -34,22 +34,21 @@
     text-wrap: nowrap;
 }
 .header .tabbar {
-    width: 1s;
-    max-width: 560px;
-    min-width: 0px;
+    width: 472px;
+    min-width: 472px;
     background-color: rgba(250,248,255,0.72);
     border: 1px solid rgba(255,255,255,0.95);
     corner-radius: 16px;
     padding: 4px;
     alignment: center;
 }
-.header .tabbar-inner { gap: 4px; width: 1s; min-width: 0px; }
+.header .tabbar-inner { gap: 4px; width: 1s; }
 .header button.tab {
     color: #332653;
     corner-radius: 12px;
-    min-width: 0px;
     padding-left: 8px;
     padding-right: 8px;
+    text-wrap: nowrap;
 }
 .header button.tab.active {
     background-color: #6945be;
