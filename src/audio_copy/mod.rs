@@ -11,6 +11,7 @@
 //! - [`ui`] — the "AUDIO COPY" tab (Vizia model + view).
 
 pub mod analyze;
+pub mod capture;
 pub mod cloud;
 pub mod decode;
 pub mod playback;

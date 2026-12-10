@@ -100,6 +100,20 @@ local Ollama models do not, so Audio Copy is best used with OpenRouter or Google
 
 - Never commit a real key. Treat the file as a secret.
 
+## Audio Copy recording (macOS)
+
+The Audio Copy tab can upload a file or record audio. Recording sources:
+
+- **System Audio (macOS Process Tap)** — captures desktop/output audio natively on macOS 14.2+ (Core Audio process tap). Requires macOS permission for system audio capture.
+- **Input device (cpal)** — records from a selectable input device (microphone or a loopback device such as BlackHole). Works as the cross-platform fallback.
+
+For a bundled standalone macOS app, add these Info.plist usage strings so the OS can prompt for access:
+
+- `NSAudioCaptureUsageDescription` — required for system audio capture (process tap / desktop audio).
+- `NSMicrophoneUsageDescription` — required when recording from a microphone input device.
+
+If capture is denied, the UI shows the error; users can grant access in System Settings > Privacy & Security and pick a loopback input device (e.g. BlackHole) as an alternative.
+
 ## Sound design ideas
 
 - Add a noise option

@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use vizia_plug::vizia::prelude::*;
 
 use crate::SineParams;
+use crate::ui::PeakMeter;
 
+use super::capture::{self, CaptureHandle};
 use super::decode::Clip;
 use super::playback::PreviewPlayer;
 use super::separate::{Engine, Stem};
@@ -59,6 +61,18 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         color: #ffffff;
     }
     .ac-btn-primary:hover { background-color: #5232a4; }
+    .ac-btn-record {
+        height: 26px;
+        corner-radius: 4px;
+        font-size: 11px;
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        background-color: #fde8e8;
+        border: 1px solid #d8a5a5;
+        color: #8a1f1f;
+    }
+    .ac-btn-record:hover { border-color: #c03030; }
     .ac-engine {
         height: 26px;
         background-color: #e1dcf4;
@@ -75,6 +89,7 @@ pub const AUDIO_COPY_STYLES: &str = r#"
     .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
     .ac-info { width: 1s; color: #514664; font-size: 10px; height: 14px; alignment: left; }
     .ac-status { width: 1s; color: #534083; font-size: 10px; height: 14px; alignment: left; }
+    .ac-error { width: 1s; color: #8a1f1f; font-size: 10px; min-height: 0px; alignment: left; }
     .ac-list {
         width: 1s;
         height: 1s;
@@ -113,6 +128,49 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         color: #ffffff;
     }
     .ac-smallbtn-primary:hover { background-color: #5232a4; }
+    .ac-meter-bg {
+        width: 120px;
+        height: 8px;
+        min-width: 0px;
+        background-color: #d7d1ea;
+        corner-radius: 4px;
+    }
+    .ac-meter-fill {
+        height: 1s;
+        min-width: 0px;
+        background-color: #6241b8;
+        corner-radius: 4px;
+    }
+    .ac-source {
+        height: 26px;
+        background-color: #e1dcf4;
+        border: 1px solid #b6accf;
+        corner-radius: 4px;
+        color: #514664;
+        font-size: 10px;
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        min-width: 0px;
+    }
+    .ac-source:hover { border-color: #6241b8; }
+    .ac-source-menu {
+        background-color: #faf8ff;
+        border: 1px solid #b6accf;
+        corner-radius: 4px;
+        padding: 4px;
+        gap: 2px;
+    }
+    .ac-source-item {
+        height: 24px;
+        font-size: 10px;
+        color: #362953;
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: left;
+        corner-radius: 3px;
+    }
+    .ac-source-item:hover { background-color: #e1dcf4; }
 "#;
 
 pub enum AudioCopyEvent {
@@ -129,6 +187,10 @@ pub enum AudioCopyEvent {
     Command(Arc<tools::CommandRequest>),
     CancelTask,
     Status(JobTicket, String),
+    SetCaptureSource(usize),
+    StartRecording,
+    StopRecording,
+    PollCapture,
 }
 
 #[derive(Lens)]
@@ -143,6 +205,17 @@ pub struct AudioCopyState {
     use_ml: bool,
     stems: Arc<[Stem]>,
     clip: Option<Clip>,
+    capture_sources: Vec<capture::CaptureSourceInfo>,
+    capture_source_index: usize,
+    capture: Option<CaptureHandle>,
+    capture_elapsed: f32,
+    capture_peak: f32,
+    capture_max_secs: f32,
+    capture_error: String,
+    is_recording: bool,
+    capture_poll_stop: Arc<std::sync::atomic::AtomicBool>,
+    capture_meter: Arc<PeakMeter>,
+    capture_source_label: String,
 }
 
 impl AudioCopyState {
@@ -151,17 +224,34 @@ impl AudioCopyState {
         preview: Arc<PreviewPlayer>,
         services: Arc<EditorServices>,
     ) -> Self {
+        let capture_sources = capture::list_sources();
+        let capture_max_secs = capture::DEFAULT_MAX_SECONDS as f32;
+        let capture_source_label = capture_sources
+            .first()
+            .map(|s| s.label.clone())
+            .unwrap_or_else(|| "No source".into());
         Self {
             params,
             preview,
             services,
             jobs: JobOwner::default(),
             generation: ClipGeneration::fresh(),
-            status: "Upload an audio clip to begin.".into(),
+            status: "Upload an audio clip or record system audio to begin.".into(),
             clip_info: String::new(),
             use_ml: false,
             stems: Arc::default(),
             clip: None,
+            capture_sources,
+            capture_source_index: 0,
+            capture: None,
+            capture_elapsed: 0.0,
+            capture_peak: 0.0,
+            capture_max_secs,
+            capture_error: String::new(),
+            is_recording: false,
+            capture_poll_stop: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            capture_meter: Arc::new(PeakMeter::new()),
+            capture_source_label,
         }
     }
 
@@ -172,6 +262,116 @@ impl AudioCopyState {
 
     fn begin(&mut self) -> JobTicket {
         self.jobs.start(Some(self.generation))
+    }
+
+    fn selected_capture_source(&self) -> Option<capture::CaptureSourceInfo> {
+        self.capture_sources.get(self.capture_source_index).cloned()
+    }
+
+    fn start_recording(&mut self, cx: &mut EventContext) {
+        if self.capture.is_some() {
+            return;
+        }
+        self.capture_error.clear();
+        let Some(source) = self.selected_capture_source() else {
+            self.capture_error = "No capture source available.".into();
+            return;
+        };
+        let config = capture::CaptureConfig {
+            source: source.id.clone(),
+            max_seconds: capture::DEFAULT_MAX_SECONDS,
+        };
+        match capture::start_capture(config) {
+            Ok(handle) => {
+                self.status = format!("Recording from {}…", handle.source_label());
+                self.capture_max_secs = handle.snapshot().max_secs();
+                self.capture_elapsed = 0.0;
+                self.capture_peak = 0.0;
+                self.capture_meter.store(0.0);
+                self.is_recording = true;
+                self.capture_poll_stop
+                    .store(false, std::sync::atomic::Ordering::Release);
+                let poll_stop = self.capture_poll_stop.clone();
+                self.capture = Some(handle);
+                // Poll on a background thread; UI updates are lightweight.
+                cx.spawn(move |proxy| {
+                    while !poll_stop.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        if proxy.emit(AudioCopyEvent::PollCapture).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            Err(err) => {
+                self.capture_error = err;
+                self.is_recording = false;
+            }
+        }
+    }
+
+    fn poll_capture(&mut self, cx: &mut EventContext) {
+        let Some(handle) = self.capture.as_ref() else {
+            return;
+        };
+        let snap = handle.snapshot();
+        self.capture_elapsed = snap.elapsed_secs();
+        self.capture_peak = snap.peak;
+        self.capture_meter.store(snap.peak);
+        self.capture_max_secs = snap.max_secs();
+        if let Some(err) = snap.error.clone() {
+            self.capture_error = err;
+        }
+        let should_stop = snap.done || snap.frames_captured >= snap.max_frames;
+        if should_stop {
+            self.finish_recording(cx, false);
+        }
+    }
+
+    fn stop_recording(&mut self, cx: &mut EventContext) {
+        if self.capture.is_some() {
+            self.finish_recording(cx, true);
+        }
+    }
+
+    fn finish_recording(&mut self, _cx: &mut EventContext, user_initiated: bool) {
+        let Some(handle) = self.capture.take() else {
+            return;
+        };
+        self.capture_poll_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.is_recording = false;
+        let source_label = handle.source_label().to_string();
+        match handle.stop_and_take_clip(format!("Recording ({source_label})")) {
+            Ok(clip) => {
+                // Feed captured audio into the exact same pipeline as an uploaded file.
+                self.cancel();
+                self.generation = ClipGeneration::fresh();
+                self.stems = Arc::default();
+                self.capture_error.clear();
+                self.capture_meter.store(0.0);
+                let ticket = self.begin();
+                self.on_clip_loaded(&ticket, &clip);
+                if user_initiated {
+                    self.status = format!(
+                        "Recorded {:.1}s from {}. Click Separate to isolate elements.",
+                        clip.duration_secs, source_label
+                    );
+                } else {
+                    self.status = format!(
+                        "Recorded {:.1}s (max length reached) from {}. Click Separate to isolate elements.",
+                        clip.duration_secs, source_label
+                    );
+                }
+            }
+            Err(err) => {
+                self.capture_elapsed = 0.0;
+                self.capture_peak = 0.0;
+                self.capture_meter.store(0.0);
+                self.capture_error = err;
+                self.status = "Recording stopped.".into();
+            }
+        }
     }
 
     fn pick_file(&mut self, cx: &mut EventContext) {
@@ -303,6 +503,11 @@ impl AudioCopyState {
 
 impl Drop for AudioCopyState {
     fn drop(&mut self) {
+        self.capture_poll_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(handle) = self.capture.take() {
+            handle.request_stop();
+        }
         self.cancel();
     }
 }
@@ -415,6 +620,18 @@ impl Model for AudioCopyState {
             AudioCopyEvent::Command(request) => self.on_command(cx, request),
             AudioCopyEvent::CancelTask => self.on_cancel(),
             AudioCopyEvent::Status(ticket, msg) => self.on_status(ticket, msg),
+            AudioCopyEvent::SetCaptureSource(index) => {
+                if !self.is_recording {
+                    self.capture_source_index = *index;
+                    if let Some(src) = self.capture_sources.get(*index) {
+                        self.capture_source_label = src.label.clone();
+                    }
+                    self.capture_error.clear();
+                }
+            }
+            AudioCopyEvent::StartRecording => self.start_recording(cx),
+            AudioCopyEvent::StopRecording => self.stop_recording(cx),
+            AudioCopyEvent::PollCapture => self.poll_capture(cx),
         });
     }
 }
@@ -427,11 +644,103 @@ pub fn audio_copy_panel(cx: &mut Context) {
             Button::new(cx, |cx| Label::new(cx, "Upload clip"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::PickFile))
                 .class("ac-btn-primary");
-            Button::new(cx, |cx| Label::new(cx, "■ Stop"))
+            Button::new(cx, |cx| Label::new(cx, "■ Stop preview"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::StopPlayback))
                 .class("ac-btn");
         })
         .class("ac-header");
+
+        HStack::new(cx, |cx| {
+            Label::new(cx, "RECORD").class("ac-caption");
+            Binding::new(cx, AudioCopyState::is_recording, |cx, recording| {
+                if recording.get(cx) {
+                    Button::new(cx, |cx| Label::new(cx, "■ Stop"))
+                        .on_press(|cx| cx.emit(AudioCopyEvent::StopRecording))
+                        .class("ac-btn-record");
+                } else {
+                    Button::new(cx, |cx| Label::new(cx, "● Record"))
+                        .on_press(|cx| cx.emit(AudioCopyEvent::StartRecording))
+                        .class("ac-btn-primary");
+                }
+            });
+
+            Label::new(
+                cx,
+                AudioCopyState::capture_elapsed.map(|s| format!("{s:04.1}s")),
+            )
+            .class("ac-info")
+            .width(Pixels(42.0));
+
+            Label::new(cx, "/").class("ac-caption").width(Pixels(8.0));
+            Label::new(
+                cx,
+                AudioCopyState::capture_max_secs.map(|s| format!("{s:.0}s max")),
+            )
+            .class("ac-info")
+            .width(Pixels(52.0));
+
+            {
+                let meter = AudioCopyState::capture_meter.get(cx);
+                crate::ui::meter::Meter::new(cx, meter)
+                    .width(Pixels(120.0))
+                    .height(Pixels(8.0));
+            }
+
+            Label::new(cx, "SOURCE").class("ac-caption");
+            Dropdown::new(
+                cx,
+                |cx| {
+                    Button::new(cx, |cx| {
+                        HStack::new(cx, |cx| {
+                            Label::new(cx, AudioCopyState::capture_source_label)
+                                .font_size(10.0)
+                                .color(Color::rgb(54, 41, 83))
+                                .text_wrap(false);
+                            Label::new(cx, "▼")
+                                .font_size(8.0)
+                                .color(Color::rgb(81, 70, 100));
+                        })
+                        .gap(Pixels(6.0))
+                        .alignment(Alignment::Center)
+                        .padding_left(Pixels(8.0))
+                        .padding_right(Pixels(8.0))
+                    })
+                    .class("ac-source")
+                    .width(Pixels(260.0))
+                    .on_press(|cx| cx.emit(PopupEvent::Switch));
+                },
+                |cx| {
+                    let items = AudioCopyState::capture_sources.get(cx);
+                    VStack::new(cx, |cx| {
+                        for (index, source) in items.into_iter().enumerate() {
+                            let label = source.label.clone();
+                            Button::new(cx, move |cx| {
+                                Label::new(cx, &label)
+                                    .font_size(10.0)
+                                    .color(Color::rgb(54, 41, 83))
+                            })
+                            .class("ac-source-item")
+                            .width(Stretch(1.0))
+                            .on_press(move |cx| {
+                                cx.emit(AudioCopyEvent::SetCaptureSource(index));
+                                cx.emit(PopupEvent::Close);
+                            });
+                        }
+                    })
+                    .class("ac-source-menu")
+                    .width(Pixels(320.0));
+                },
+            )
+            .width(Pixels(260.0));
+        })
+        .class("ac-row");
+
+        Binding::new(cx, AudioCopyState::capture_error, |cx, err| {
+            let msg = err.get(cx);
+            if !msg.is_empty() {
+                Label::new(cx, &msg).class("ac-error");
+            }
+        });
 
         Label::new(cx, AudioCopyState::clip_info).class("ac-info");
 
