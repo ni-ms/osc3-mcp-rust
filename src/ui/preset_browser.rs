@@ -277,7 +277,7 @@ pub fn preset_browser_panel(cx: &mut Context) {
 
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
-            Label::new(cx, "Preset Browser").class("glass-title");
+            Label::new(cx, "PRESETS").class("glass-title");
             Element::new(cx).width(Stretch(1.0));
             Button::new(cx, |cx| Label::new(cx, "Refresh"))
                 .class("browser-btn")
@@ -288,6 +288,7 @@ pub fn preset_browser_panel(cx: &mut Context) {
         HStack::new(cx, |cx| {
             Textbox::new(cx, PresetBrowserState::search)
                 .class("browser-search")
+                .placeholder("Search presets…")
                 .width(Stretch(1.0))
                 .on_edit(|cx, text| cx.emit(PresetBrowserEvent::SearchChanged(text)));
 
@@ -435,7 +436,10 @@ pub fn preset_browser_panel(cx: &mut Context) {
                                         }
                                     })
                                     .gap(Pixels(8.0))
-                                    .alignment(Alignment::Center)
+                                    .alignment(Alignment::Left)
+                                    .width(Stretch(1.0))
+                                    .height(Stretch(1.0))
+                                    .padding_left(Pixels(4.0))
                                 })
                                 .class("browser-row")
                                 .width(Stretch(1.0))
@@ -460,14 +464,17 @@ pub fn preset_browser_panel(cx: &mut Context) {
         HStack::new(cx, |cx| {
             Textbox::new(cx, PresetBrowserState::save_name)
                 .class("browser-search")
+                .placeholder("Preset name")
                 .width(Pixels(180.0))
                 .on_edit(|cx, t| cx.emit(PresetBrowserEvent::SaveNameChanged(t)));
             Textbox::new(cx, PresetBrowserState::save_category)
                 .class("browser-search")
+                .placeholder("Category")
                 .width(Pixels(120.0))
                 .on_edit(|cx, t| cx.emit(PresetBrowserEvent::SaveCategoryChanged(t)));
             Textbox::new(cx, PresetBrowserState::save_tags)
                 .class("browser-search")
+                .placeholder("Tags, comma separated")
                 .width(Stretch(1.0))
                 .on_edit(|cx, t| cx.emit(PresetBrowserEvent::SaveTagsChanged(t)));
             Button::new(cx, |cx| Label::new(cx, "Save Current"))

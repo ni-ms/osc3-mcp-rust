@@ -33,7 +33,7 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         height: 1s;
         min-width: 0px;
         min-height: 0px;
-        padding: 12px 14px;
+        padding-top: 12px; padding-right: 14px; padding-bottom: 12px; padding-left: 14px;
         gap: 10px;
         background-color: #FFFFFF;
         border: 1px solid #D9DCE6;
@@ -186,6 +186,9 @@ pub enum AudioCopyEvent {
     CancelTask,
     Status(JobTicket, String),
     SetCaptureSource(usize),
+    /// Enumerate input devices (first time the source menu opens).
+    LoadSources,
+    SourcesLoaded(Vec<capture::CaptureSourceInfo>),
     StartRecording,
     StopRecording,
     PollCapture,
@@ -215,6 +218,7 @@ pub struct AudioCopyState {
     preview_poll_stop: Arc<AtomicBool>,
     trim_label: String,
     capture_sources: Vec<capture::CaptureSourceInfo>,
+    sources_requested: bool,
     capture_source_index: usize,
     capture: Option<CaptureHandle>,
     capture_elapsed: f32,
@@ -233,7 +237,7 @@ impl AudioCopyState {
         preview: Arc<PreviewPlayer>,
         services: Arc<EditorServices>,
     ) -> Self {
-        let capture_sources = capture::list_sources();
+        let capture_sources = capture::initial_sources();
         let capture_max_secs = capture::DEFAULT_MAX_SECONDS as f32;
         let capture_source_label = capture_sources
             .first()
@@ -258,6 +262,7 @@ impl AudioCopyState {
             preview_poll_stop: Arc::new(AtomicBool::new(true)),
             trim_label: "Start 0.00s  End 0.00s  Len 0.00s".into(),
             capture_sources,
+            sources_requested: false,
             capture_source_index: 0,
             capture: None,
             capture_elapsed: 0.0,
@@ -798,6 +803,24 @@ impl Model for AudioCopyState {
                     self.capture_error.clear();
                 }
             }
+            AudioCopyEvent::LoadSources => {
+                if !self.sources_requested {
+                    self.sources_requested = true;
+                    cx.spawn(|proxy| {
+                        let _ = proxy.emit(AudioCopyEvent::SourcesLoaded(capture::list_sources()));
+                    });
+                }
+            }
+            AudioCopyEvent::SourcesLoaded(sources) => {
+                if !self.is_recording && !sources.is_empty() {
+                    let current = self.capture_sources.get(self.capture_source_index).map(|s| s.id.clone());
+                    self.capture_sources = sources.clone();
+                    self.capture_source_index = current
+                        .and_then(|id| self.capture_sources.iter().position(|s| s.id == id))
+                        .unwrap_or(0);
+                    self.capture_source_label = self.capture_sources[self.capture_source_index].label.clone();
+                }
+            }
             AudioCopyEvent::StartRecording => self.start_recording(cx),
             AudioCopyEvent::StopRecording => self.stop_recording(cx),
             AudioCopyEvent::PollCapture => self.poll_capture(cx),
@@ -943,9 +966,8 @@ impl View for WaveformView {
             let mut paint = vg::Paint::default();
             paint.set_color(vg::Color::from_argb(255, 140, 150, 175));
             paint.set_anti_alias(true);
-            let mut font = vg::Font::default();
-            font.set_size(12.0);
-            canvas.draw_str("Load or record a clip to see its waveform", (bounds.x + 16.0, bounds.y + bounds.h * 0.5 + 4.0), &font, &paint);
+            let font = crate::ui::draw_font::sans(12.0 * cx.scale_factor());
+            canvas.draw_str("Load or record a clip to see its waveform", (bounds.x + 16.0 * cx.scale_factor(), bounds.y + bounds.h * 0.5 + 4.0 * cx.scale_factor()), &font, &paint);
             return;
         }
 
@@ -1091,13 +1113,19 @@ pub fn audio_copy_panel(cx: &mut Context) {
                         .padding_left(Pixels(8.0))
                         .padding_right(Pixels(8.0))
                         .min_width(Pixels(0.0))
+                        .width(Stretch(1.0))
+                        .height(Stretch(1.0))
                     })
                     .class("ac-source")
                     .width(Stretch(1.0))
                     .min_width(Pixels(0.0))
-                    .on_press(|cx| cx.emit(PopupEvent::Switch));
+                    .on_press(|cx| {
+                        cx.emit(AudioCopyEvent::LoadSources);
+                        cx.emit(PopupEvent::Switch);
+                    });
                 },
                 |cx| {
+                    Binding::new(cx, AudioCopyState::capture_sources.map(|s| s.len()), |cx, _| {
                     let items = AudioCopyState::capture_sources.get(cx);
                     VStack::new(cx, |cx| {
                         for (index, source) in items.into_iter().enumerate() {
@@ -1117,6 +1145,7 @@ pub fn audio_copy_panel(cx: &mut Context) {
                     })
                     .class("ac-source-menu")
                     .width(Pixels(320.0));
+                    });
                 },
             )
             .width(Stretch(1.0))

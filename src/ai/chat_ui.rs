@@ -19,7 +19,7 @@ pub const CHAT_STYLES: &str = r#"
         height: 1s;
         min-width: 0px;
         min-height: 0px;
-        padding: 12px 14px;
+        padding-top: 12px; padding-right: 14px; padding-bottom: 12px; padding-left: 14px;
         gap: 10px;
         background-color: #FFFFFF;
         border: 1px solid #D9DCE6;
@@ -96,7 +96,7 @@ pub const CHAT_STYLES: &str = r#"
         line-height: 1.3;
         width: 1s;
         min-width: 0px;
-        padding: 4px 6px;
+        padding-top: 4px; padding-right: 6px; padding-bottom: 4px; padding-left: 6px;
         background-color: #FBF1EF;
         corner-radius: 4px;
         text-wrap: wrap;
@@ -122,7 +122,7 @@ pub const CHAT_STYLES: &str = r#"
     .msg-row-user { alignment: right; }
     .msg-row-ai { alignment: left; }
     .msg-row-tool { alignment: left; }
-    .bubble { min-width: 0px; gap: 4px; padding: 10px 12px; max-width: 70%; }
+    .bubble { min-width: 0px; gap: 4px; padding-top: 10px; padding-right: 12px; padding-bottom: 10px; padding-left: 12px; max-width: 70%; }
     .bubble-user {
         background-color: #4B63D6;
         border: 1px solid #4B63D6;
@@ -144,7 +144,7 @@ pub const CHAT_STYLES: &str = r#"
     .tool-card {
         min-width: 0px;
         gap: 2px;
-        padding: 6px 10px;
+        padding-top: 6px; padding-right: 10px; padding-bottom: 6px; padding-left: 10px;
         background-color: #FFFFFF;
         border: 1px solid #E5E7EF;
         corner-radius: 6px;
@@ -172,7 +172,7 @@ pub const CHAT_STYLES: &str = r#"
         alignment: center;
     }
     .prompt-chip:hover { border-color: #4B63D6; color: #4B63D6; }
-    .chat-inputrow { min-height: 38px; gap: 8px; width: 1s; min-width: 0px; alignment: center; }
+    .chat-inputrow { height: 40px; min-height: 38px; gap: 8px; width: 1s; min-width: 0px; alignment: center; }
     .chat-input {
         background-color: #F7F8FB;
         border: 1px solid #D6DAE5;
@@ -708,7 +708,7 @@ fn message_row(cx: &mut Context, role: Role, text: String) {
 pub fn chat_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
-            Label::new(cx, "AI Assist").class("chat-title");
+            Label::new(cx, "AI ASSIST").class("chat-title");
             Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
             actions_menu(cx);
             Button::new(cx, |cx| Label::new(cx, "Clear"))
@@ -729,15 +729,22 @@ pub fn chat_panel(cx: &mut Context) {
             cx.emit_to(transcript, ScrollEvent::SetY(1.0));
         });
 
-        prompt_chips_row(cx);
+        // The empty state already shows the chips as suggestions.
+        Binding::new(cx, ChatState::messages.map(|m| m.len() > 1), |cx, started| {
+            if started.get(cx) {
+                prompt_chips_row(cx);
+            }
+        });
 
         Label::new(cx, ChatState::status)
             .class("chat-status")
-            .width(Stretch(1.0));
+            .width(Stretch(1.0))
+            .height(Auto);
 
         HStack::new(cx, |cx| {
             Textbox::new(cx, ChatState::input)
                 .class("chat-input")
+                .placeholder("Describe a sound…")
                 .width(Stretch(1.0))
                 .min_width(Pixels(0.0))
                 .on_edit(|cx, text| cx.emit(ChatEvent::EditInput(text)))

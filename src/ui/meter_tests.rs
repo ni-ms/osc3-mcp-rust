@@ -15,7 +15,7 @@ fn meter_paints_peak_zones_and_leaves_empty_or_collapsed_tracks_clear() {
     ] {
         let mut surface = vg::surfaces::raster_n32_premul((100, 10)).unwrap();
         meter.peak.store(peak);
-        meter.paint(surface.canvas(), BoundingBox { x: 0., y: 0., w, h }, 1.);
+        meter.paint(surface.canvas(), BoundingBox { x: 0., y: 0., w, h }, 1., 1.);
         assert_eq!(surface.peek_pixels().unwrap().get_color((8, 5)), expected);
     }
 }

@@ -107,12 +107,12 @@ impl View for Meter {
     }
 
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
-        self.paint(canvas, cx.bounds(), cx.opacity());
+        self.paint(canvas, cx.bounds(), cx.opacity(), cx.scale_factor());
     }
 }
 
 impl Meter {
-    fn paint(&self, canvas: &Canvas, bounds: BoundingBox, opacity: f32) {
+    fn paint(&self, canvas: &Canvas, bounds: BoundingBox, opacity: f32, scale: f32) {
         if bounds.w <= 0.0 || bounds.h <= 0.0 {
             return;
         }
@@ -121,9 +121,9 @@ impl Meter {
         let db = 20.0 * peak.max(1e-6).log10();
         let norm = ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
 
-        let show_label = bounds.w >= 200.0;
+        let show_label = bounds.w >= 200.0 * scale.min(1.0);
         let bar_w_total = if show_label {
-            (bounds.w - LABEL_W - LABEL_GAP).max(0.0)
+            (bounds.w - (LABEL_W + LABEL_GAP) * scale).max(0.0)
         } else {
             bounds.w
         };
@@ -175,15 +175,14 @@ impl Meter {
 
         if show_label {
             let text = format_db(peak);
-            let mut font = vg::Font::default();
-            font.set_size(10.0);
+            let font = crate::ui::draw_font::mono(10.0 * scale);
             let mut paint = vg::Paint::default();
             paint.set_anti_alias(true);
             paint.set_style(vg::PaintStyle::Fill);
             paint.set_color(vg::Color::from_argb(255, 95, 103, 122)); // #5F677A
             paint.set_alpha_f(opacity);
-            let tx = bounds.x + bar_w_total + LABEL_GAP;
-            let ty = bounds.y + bounds.h * 0.5 + 3.5;
+            let tx = bounds.x + bar_w_total + LABEL_GAP * scale;
+            let ty = bounds.y + bounds.h * 0.5 + 3.5 * scale;
             canvas.draw_str(&text, (tx, ty), &font, &paint);
         }
     }

@@ -128,10 +128,10 @@ fn knob_cell(
     map: impl Fn(&Arc<SineParams>) -> &nice_plug::prelude::FloatParam + Copy + 'static,
 ) {
     VStack::new(cx, |cx| {
-        Label::new(cx, label).class("knob-label");
         ParamKnob::new(cx, Data::params, map)
-            .size(Pixels(28.0))
+            .size(Pixels(34.0))
             .class(accent);
+        Label::new(cx, label).class("knob-label");
         Label::new(
             cx,
             ParamWidgetBase::make_lens(Data::params, map, |p| {
@@ -150,7 +150,8 @@ fn knob_cell(
 /// A glass-card header: title on the left, controls on the right, one row high.
 fn card_header(cx: &mut Context, title: &str, controls: impl FnOnce(&mut Context)) {
     HStack::new(cx, |cx| {
-        Label::new(cx, title).class("glass-title");
+        // vizia has no text-transform; uppercase here.
+        Label::new(cx, &title.to_uppercase()).class("glass-title");
         Element::new(cx).width(Stretch(1.0));
         controls(cx);
     })
@@ -179,7 +180,7 @@ fn slider_row<P: Param + 'static>(
         .text_align(TextAlign::Right);
     })
     .class("slider-row")
-    .height(Pixels(22.0))
+    .height(Pixels(20.0))
     .gap(Pixels(4.0))
     .alignment(Alignment::Center);
 }
@@ -229,7 +230,7 @@ fn glass_oscillator(
                     })
                 })
                 .collect();
-            Graph::show_osc(cx, paths, accent, 72.0, hz);
+            Graph::show_osc(cx, paths, accent, 52.0, hz);
         });
         TabSwitcher::build(
             cx,
@@ -264,7 +265,7 @@ fn oscillator_panel(cx: &mut Context) {
         glass_oscillator(cx, "Oscillator 3", ColorPalette::OSC3, |p| &p.osc3);
     })
     .gap(Pixels(10.0))
-    .height(Pixels(262.0));
+    .height(Pixels(268.0));
 }
 
 fn filter_panel(cx: &mut Context) {
@@ -313,7 +314,7 @@ fn filter_panel(cx: &mut Context) {
                     cx,
                     curve,
                     ColorPalette::FILTER_ACCENT,
-                    150.0,
+                    82.0,
                     min_hz,
                     top,
                     cutoff.clamp(min_hz, top),
@@ -329,7 +330,8 @@ fn filter_panel(cx: &mut Context) {
         .alignment(Alignment::Center)
         .gap(Pixels(32.0));
     })
-    .class("glass-card");
+    .class("glass-card")
+    .height(Stretch(1.0));
 }
 
 fn envelope_panel(cx: &mut Context) {
@@ -377,7 +379,7 @@ fn envelope_panel(cx: &mut Context) {
                             0.94 - 0.88 * level
                         });
                         let env_color = if filter { ColorPalette::ENV_FILTER } else { ColorPalette::ENV_AMP };
-                        Graph::show_adsr(cx, curve, env_color, 72.0, a, d, hold, r, s);
+                        Graph::show_adsr(cx, curve, env_color, 52.0, a, d, hold, r, s);
                     },
                 );
                 HStack::new(cx, |cx| {
@@ -392,7 +394,8 @@ fn envelope_panel(cx: &mut Context) {
             },
         );
     })
-    .class("glass-card");
+    .class("glass-card")
+    .height(Stretch(1.0));
 }
 
 fn envelope_knobs(cx: &mut Context, accent: &str, env: fn(&SineParams) -> &AdsrParams) {
@@ -624,6 +627,12 @@ pub(crate) fn create(
             .alignment(Alignment::Center)
             .gap(Pixels(16.0))
             .min_width(Pixels(0.0));
+            Element::new(cx)
+                .height(Pixels(1.0))
+                .left(Pixels(18.0))
+                .right(Pixels(18.0))
+                .width(Stretch(1.0))
+                .background_color(Color::rgb(217, 220, 230));
 
             TabSwitcher::content(cx, move |cx, tab_id, _| {
                 VStack::new(cx, |cx| match tab_id {
@@ -666,7 +675,11 @@ pub(crate) fn create(
                 Label::new(cx, "C4–C6  click/drag").class("audition-hint");
             })
             .class("audition-panel")
-            .height(Pixels(64.0))
+            .height(Pixels(60.0))
+            .left(Pixels(10.0))
+            .right(Pixels(10.0))
+            .bottom(Pixels(10.0))
+            .width(Stretch(1.0))
             .padding_left(Pixels(14.0))
             .padding_right(Pixels(14.0))
             .padding_top(Pixels(10.0))

@@ -7,8 +7,6 @@
 .header {
     min-width: 0px;
     gap: 12px;
-    border-width: 0px 0px 1px 0px;
-    border-color: #D9DCE6;
     padding-bottom: 10px;
 }
 .app-title {
@@ -89,7 +87,7 @@
     background-color: #FFFFFF;
     border: 1px solid #D9DCE6;
     corner-radius: 8px;
-    padding: 12px 14px;
+    padding-top: 10px; padding-bottom: 10px; padding-left: 14px; padding-right: 14px;
     gap: 6px;
     box-shadow: 0 1px 2px rgba(20, 24, 40, 0.04);
     min-width: 0px;
@@ -101,7 +99,7 @@
     font-weight: 800;
     text-transform: uppercase;
 }
-.card-header { height: 28px; gap: 8px; alignment: center; min-width: 0px; }
+.card-header { height: 26px; gap: 8px; alignment: center; min-width: 0px; }
 
 /* dropdowns */
 .glass-card button.dropdown-trigger, .settings-card button.dropdown-trigger, .browser-root button.dropdown-trigger {
@@ -130,16 +128,18 @@ button.dropdown-option:hover label { color: #4B63D6; }
 /* inner tab switcher (Tone/Unison, Amp/Filter) */
 .glass-card .tabbar {
     background-color: transparent;
-    border-width: 0px 0px 1px 0px;
+    border-width: 0px;
+    border-bottom-width: 1px;
     border-color: #E1E4EC;
     padding: 0px;
-    height: 28px;
+    height: 24px;
     min-width: 0px;
 }
 .glass-card .tabbar-inner { gap: 16px; width: auto; }
 .glass-card button.tab {
     background-color: transparent;
-    border-width: 0px 0px 2px 0px;
+    border-width: 0px;
+    border-bottom-width: 2px;
     border-color: transparent;
     color: #848B9A;
     corner-radius: 0px;
@@ -147,11 +147,11 @@ button.dropdown-option:hover label { color: #4B63D6; }
     padding-right: 0px;
     font-size: 10px;
     font-weight: 700;
-    height: 28px;
+    height: 24px;
 }
 .glass-card button.tab.active { color: #4B63D6; border-color: #4B63D6; background-color: transparent; }
 .glass-card button.tab:hover { color: #4B63D6; background-color: transparent; }
-.glass-card .tabcontent { min-width: 0px; min-height: 0px; gap: 7px; padding-top: 10px; }
+.glass-card .tabcontent { min-width: 0px; min-height: 0px; gap: 4px; padding-top: 6px; }
 
 /* slider rows */
 .slider-row { min-width: 0px; gap: 8px; }
@@ -166,7 +166,7 @@ button.dropdown-option:hover label { color: #4B63D6; }
 }
 
 /* knobs */
-.knob-stack { alignment: center; width: 72px; min-width: 72px; gap: 4px; }
+.knob-stack { alignment: center; width: 72px; min-width: 72px; gap: 2px; height: auto; }
 .glass-card .knob-label { color: #5A6274; font-size: 10px; font-weight: 600; text-align: center; width: 72px; }
 .glass-card .knob-value { color: #5F677A; font-size: 10px; text-align: center; width: 72px; font-family: "SF Mono", "Menlo", Consolas, monospace; }
 

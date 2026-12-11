@@ -171,6 +171,10 @@ impl Graph {
 
 impl View for Graph {
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
+        // A custom draw replaces vizia's default, so paint the `.plot`
+        // inset background and border from CSS ourselves.
+        cx.draw_background(canvas);
+        cx.draw_border(canvas);
         let b = cx.bounds();
         let accent = cx.font_color();
         let mut paint = vg::Paint::default();
@@ -232,21 +236,21 @@ impl View for Graph {
 
         // Text labels in screen space (avoid anisotropic scaling).
         if let Some(f) = &self.filter {
-            draw_filter_labels(canvas, b, f);
+            draw_filter_labels(canvas, b, f, cx.scale_factor());
         }
         if let Some(a) = &self.adsr {
-            draw_adsr_labels(canvas, b, a);
+            draw_adsr_labels(canvas, b, a, cx.scale_factor());
         }
         if let Some(hz) = self.osc_hz {
-            let mut font = vg::Font::default();
-            font.set_size(9.0);
+            let scale = cx.scale_factor();
+            let font = crate::ui::draw_font::mono(9.0 * scale);
             let mut tp = vg::Paint::default();
             tp.set_anti_alias(true);
             tp.set_style(vg::PaintStyle::Fill);
             tp.set_color(vg::Color::from_argb(255, 132, 139, 154));
             let label = format_hz(hz);
-            let x = (b.x + b.w - label.len() as f32 * 5.2 - 6.0).max(b.x + 4.0);
-            canvas.draw_str(&label, (x, b.y + 12.0), &font, &tp);
+            let x = (b.x + b.w - label.len() as f32 * 5.6 * scale - 6.0 * scale).max(b.x + 4.0);
+            canvas.draw_str(&label, (x, b.y + 12.0 * scale), &font, &tp);
         }
     }
 }
@@ -274,23 +278,22 @@ fn draw_filter_grid(canvas: &Canvas, f: &FilterOverlay) {
     }
 }
 
-fn draw_filter_labels(canvas: &Canvas, b: BoundingBox, f: &FilterOverlay) {
+fn draw_filter_labels(canvas: &Canvas, b: BoundingBox, f: &FilterOverlay, scale: f32) {
     let sx = b.w / 320.0;
     let sy = b.h / 100.0;
-    let mut font = vg::Font::default();
-    font.set_size(9.0);
+    let font = crate::ui::draw_font::mono(9.0 * scale);
     let mut tp = vg::Paint::default();
     tp.set_anti_alias(true);
     tp.set_style(vg::PaintStyle::Fill);
     tp.set_color(vg::Color::from_argb(255, 132, 139, 154)); // #848B9A
     for &(db, label) in &[(12.0_f32, "+12"), (0.0, "0"), (-12.0, "-12"), (-24.0, "-24")] {
         let y = b.y + (1.0 - db_norm(db, f.db_min, f.db_max)) * 100.0 * sy;
-        canvas.draw_str(label, (b.x + 4.0, (y - 2.0).max(b.y + 9.0)), &font, &tp);
+        canvas.draw_str(label, (b.x + 4.0 * scale, (y - 2.0 * scale).max(b.y + 10.0 * scale)), &font, &tp);
     }
     for &(hz, label) in &[(100.0_f32, "100"), (500.0, "500"), (1000.0, "1k"), (5000.0, "5k"), (10000.0, "10k")] {
         if hz < f.min_hz || hz > f.max_hz { continue; }
         let x = b.x + freq_norm(hz, f.min_hz, f.max_hz) * 320.0 * sx;
-        canvas.draw_str(label, (x + 2.0, b.y + b.h - 3.0), &font, &tp);
+        canvas.draw_str(label, (x + 2.0 * scale, b.y + b.h - 4.0 * scale), &font, &tp);
     }
 }
 
@@ -373,15 +376,14 @@ fn draw_adsr_markers(canvas: &Canvas, a: &AdsrOverlay, accent: Color) {
     }
 }
 
-fn draw_adsr_labels(canvas: &Canvas, b: BoundingBox, a: &AdsrOverlay) {
+fn draw_adsr_labels(canvas: &Canvas, b: BoundingBox, a: &AdsrOverlay, scale: f32) {
     let total = (a.a + a.d + a.hold + a.r).max(1e-6);
     let sx = b.w / 320.0;
     let x_a = (a.a / total) * 320.0;
     let x_d = ((a.a + a.d) / total) * 320.0;
     let x_s = ((a.a + a.d + a.hold) / total) * 320.0;
     let x_r = 320.0;
-    let mut font = vg::Font::default();
-    font.set_size(9.0);
+    let font = crate::ui::draw_font::mono(9.0 * scale);
     let mut tp = vg::Paint::default();
     tp.set_anti_alias(true);
     tp.set_style(vg::PaintStyle::Fill);

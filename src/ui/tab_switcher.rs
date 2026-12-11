@@ -98,7 +98,15 @@ impl Model for TabSwitcherData {
 
 impl TabSwitcherData {
     pub fn new(tabs: Vec<TabDefinition>) -> Self {
-        let active_tab_id = tabs.first().map(|t| t.id.clone()).unwrap_or_default();
+        let mut active_tab_id = tabs.first().map(|t| t.id.clone()).unwrap_or_default();
+        // Debug builds can open on another tab for screenshot checks:
+        // TONEMORPH_START_TAB=ai cargo run
+        #[cfg(debug_assertions)]
+        if let Ok(start) = std::env::var("TONEMORPH_START_TAB") {
+            if tabs.iter().any(|t| t.id == start) {
+                active_tab_id = start;
+            }
+        }
         Self {
             active_tab_id,
             tabs,

@@ -63,6 +63,28 @@ pub fn default_source() -> CaptureSourceId {
     CaptureSourceId::InputDevice(String::new())
 }
 
+/// Sources known without touching any input device. Enumerating inputs makes
+/// macOS reconfigure Bluetooth headsets into hands-free (call) mode, which
+/// drops playback to low-quality mono, so the editor starts with these and
+/// only calls [`list_sources`] when the user opens the source menu.
+pub fn initial_sources() -> Vec<CaptureSourceInfo> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "macos")]
+    out.push(CaptureSourceInfo {
+        id: CaptureSourceId::SystemTap,
+        label: if macos_tap::is_available() {
+            "System Audio (macOS Process Tap)".into()
+        } else {
+            "System Audio (macOS 14.2+ required)".into()
+        },
+    });
+    out.push(CaptureSourceInfo {
+        id: CaptureSourceId::InputDevice(String::new()),
+        label: "Default input device".into(),
+    });
+    out
+}
+
 /// List selectable capture sources. The cpal default input (if any) is first
 /// among input devices so it is easy to pick a mic/loopback.
 pub fn list_sources() -> Vec<CaptureSourceInfo> {
