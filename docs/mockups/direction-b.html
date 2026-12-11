@@ -1,0 +1,436 @@
+<!--
+Direction B: "Aurora Glass (Polished)"
+Intent: Evolve ToneMorph's existing lavender/glass identity into a premium, readable light theme. Same personality, disciplined execution.
+
+Palette:
+- Background: calm lavender gradient #E3E0F4 -> #DADAF2 -> #E8E2F2 (low contrast)
+- Surface/Card: rgba(251,250,255,0.92) solid-feel, border #E3DFF2 / white top edge
+- Inset/plot: #EFEDF8, border #DCD8EB
+- Text primary: #2A2242
+- Text secondary: #5C5672
+- Text muted: #7E7892
+- Accent (primary): #6A54C4 (violet) — active, knobs, selected
+- Accent soft: #E8E2F8
+- Accent alt (filter/env): #4E8FA8 (cool teal) for secondary data
+- Warm/support: #C86A7A (osc2 only, muted)
+- Danger/record: #D35F72
+- Gridline: #D9D5E8
+
+Typography (system fonts only):
+- UI: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif
+- Numeric/value: "SF Mono", "Menlo", Consolas, monospace
+- Type scale: Title 22/800, Section 13/700, Label 11/600, Value 10/500 mono, Meta 10/500
+
+Spacing: 4 / 8 / 12 / 16 / 24 px grid. Radii: 8 controls, 14 cards, 16 shell.
+Notes: No external assets/fonts. No CSS grid. SVG for knobs/curves/waveform. Glass feel via tint/border/shadow (no real backdrop blur required).
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToneMorph — Direction B: Aurora Glass (Polished)</title>
+<style>
+  :root{
+    --bg1:#E3E0F4; --bg2:#DADAF2; --bg3:#E8E2F2;
+    --card:#FBFAFF; --card-border:#DDD8EC;
+    --inset:#EFEDF8; --inset-border:#DCD8EB;
+    --text:#2A2242; --text2:#5C5672; --text3:#7E7892;
+    --accent:#6A54C4; --accent-soft:#E8E2F8; --accent-line:#B7A8E8;
+    --teal:#4E8FA8; --teal-soft:#E4F1F6;
+    --warm:#C86A7A;
+    --danger:#D35F72; --danger-soft:#FBECEF;
+    --grid:#D9D5E8;
+    --shadow:0 1px 2px rgba(45,35,80,.05), 0 8px 20px rgba(45,35,80,.06);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#cfcce2;font-family:"Avenir Next","Trebuchet MS","Segoe UI",sans-serif;color:var(--text);}
+  body{padding:20px;display:flex;justify-content:center;}
+  .app{
+    width:1200px;height:760px;
+    background:
+      radial-gradient(900px 420px at 15% 10%, rgba(255,255,255,.65), transparent 60%),
+      radial-gradient(700px 300px at 85% 20%, rgba(210,225,255,.55), transparent 60%),
+      linear-gradient(135deg,var(--bg1) 0%,var(--bg2) 40%,var(--bg3) 100%);
+    border:1px solid #CFC9E2;border-radius:20px;box-shadow:0 10px 32px rgba(40,30,70,.14);
+    padding:16px 20px;display:flex;flex-direction:column;overflow:hidden;
+  }
+  .header{display:flex;align-items:center;height:50px;gap:16px;margin-bottom:12px;}
+  .brand{font-size:22px;font-weight:800;letter-spacing:.1px;color:#2A1F4A;min-width:170px;}
+  .brand span{color:var(--accent);}
+  .tabs{display:flex;gap:4px;background:rgba(251,250,255,.8);border:1px solid #E1DCEF;border-radius:14px;padding:4px;margin-left:8px;box-shadow:0 1px 2px rgba(45,35,80,.04);}
+  .tab{padding:8px 14px;font-size:12px;font-weight:600;color:#625B78;border-radius:10px;}
+  .tab.active{background:var(--accent);color:#fff;box-shadow:0 2px 6px rgba(106,84,196,.28);}
+  .header-right{margin-left:auto;display:flex;align-items:center;gap:16px;}
+  .meter-block{display:flex;align-items:center;gap:10px;}
+  .meter-label{font-size:10px;font-weight:700;color:#625B78;letter-spacing:.5px;text-transform:uppercase;}
+  .meter{width:160px;height:8px;background:#DCD8EA;border-radius:999px;overflow:hidden;border:1px solid #D0CAE2;}
+  .meter-fill{height:100%;width:38%;background:linear-gradient(90deg,#7BC7B5,#A2D38F 55%,#F0CF7A 82%,#F0A0A0);border-radius:999px;}
+  .meter-db{font-family:"SF Mono","Menlo",Consolas,monospace;font-size:10px;color:#625B78;min-width:42px;text-align:right;}
+  .audition{display:flex;align-items:center;gap:8px;padding-left:16px;border-left:1px solid #D5D0E6;}
+  .audition-label{font-size:10px;color:#625B78;font-weight:700;}
+  .kbd-hint{font-size:10px;color:#6A6580;background:#F3F1FA;border:1px solid #DDD8EB;padding:4px 8px;border-radius:6px;}
+  .gear{width:30px;height:30px;border:1px solid #DDD8EB;border-radius:9px;background:#F6F4FC;display:flex;align-items:center;justify-content:center;color:#625B78;font-size:14px;}
+
+  .main{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;}
+  .row{display:flex;gap:12px;}
+  .card{
+    background:var(--card);border:1px solid var(--card-border);border-radius:14px;
+    box-shadow:var(--shadow);padding:12px 14px;
+  }
+  .card-title-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;min-height:24px;}
+  .card-title{font-size:13px;font-weight:700;color:#2A2242;}
+  .card-sub{font-size:10px;color:var(--text3);margin-left:6px;font-weight:500;}
+  .select{
+    font-size:10px;font-weight:600;color:#4D4764;background:#F2F0F9;border:1px solid #DAD5E9;
+    border-radius:8px;padding:5px 10px;min-width:92px;display:flex;justify-content:space-between;align-items:center;
+  }
+  .select .caret{color:#7E7892;font-size:9px;margin-left:8px;}
+
+  .osc{flex:1;min-width:0;display:flex;flex-direction:column;}
+  .osc-plot{height:72px;background:var(--inset);border:1px solid var(--inset-border);border-radius:10px;margin-bottom:10px;position:relative;overflow:hidden;}
+  .osc-plot svg{width:100%;height:100%;display:block;}
+  .osc-plot .plot-label{position:absolute;right:8px;top:6px;font-size:9px;color:#8A85A0;font-family:"SF Mono","Menlo",Consolas,monospace;}
+  .tone-unison{display:flex;gap:2px;margin-bottom:10px;background:#F0EEF8;border:1px solid #E0DCEB;border-radius:8px;padding:3px;width:max-content;}
+  .tu{font-size:10px;font-weight:700;color:#7A7590;padding:5px 12px;border-radius:6px;}
+  .tu.active{color:var(--accent);background:#FFFFFF;box-shadow:0 1px 2px rgba(45,35,80,.08);}
+  .sliders{display:flex;flex-direction:column;gap:7px;}
+  .slider-row{display:flex;align-items:center;gap:8px;}
+  .slider-row .lbl{width:68px;font-size:11px;color:#5A556E;}
+  .slider-row .track{flex:1;height:5px;background:#DDD9EA;border-radius:999px;position:relative;}
+  .slider-row .fill{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#7A67D0,#6A54C4);border-radius:999px;}
+  .slider-row .thumb{position:absolute;top:50%;width:12px;height:12px;background:#fff;border:2px solid #6A54C4;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 1px 3px rgba(45,35,80,.18);}
+  .slider-row .val{width:54px;text-align:right;font-size:10px;color:#5C5672;font-family:"SF Mono","Menlo",Consolas,monospace;}
+
+  .filter-card{width:520px;display:flex;flex-direction:column;}
+  .filter-plot{height:150px;background:var(--inset);border:1px solid var(--inset-border);border-radius:10px;margin-bottom:10px;position:relative;overflow:hidden;}
+  .filter-plot svg{width:100%;height:100%;display:block;}
+  .filter-controls{display:flex;gap:8px;align-items:flex-start;}
+  .knob-wrap{width:72px;display:flex;flex-direction:column;align-items:center;gap:4px;}
+  .knob-wrap .klabel{font-size:10px;font-weight:600;color:#5A556E;text-align:center;}
+  .knob-wrap .kval{font-size:10px;color:#625C78;font-family:"SF Mono","Menlo",Consolas,monospace;}
+  .knob-svg{width:44px;height:44px;display:block;}
+
+  .env-card{flex:1;display:flex;flex-direction:column;}
+  .env-grid{display:flex;gap:16px;}
+  .env-panel{flex:1;}
+  .env-title{font-size:10px;font-weight:700;color:#6A6482;text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px;display:flex;align-items:center;gap:8px;}
+  .env-title::after{content:"";height:1px;background:#E1DDEC;flex:1;}
+  .env-plot{height:72px;background:var(--inset);border:1px solid var(--inset-border);border-radius:10px;margin-bottom:10px;overflow:hidden;}
+  .env-plot svg{width:100%;height:100%;display:block;}
+  .knob-row{display:flex;gap:6px;justify-content:space-between;}
+
+  .keyboard-card{padding:8px 14px;display:flex;align-items:center;gap:12px;}
+  .kbd-label{font-size:10px;font-weight:700;color:#6A6482;text-transform:uppercase;letter-spacing:.6px;white-space:nowrap;}
+  .keys{flex:1;height:44px;display:flex;gap:2px;}
+  .key-w{flex:1;background:linear-gradient(180deg,#FFFFFF,#F0EEF7);border:1px solid #D2CCDF;border-radius:0 0 4px 4px;}
+  .key-w.black{background:linear-gradient(180deg,#5A556E,#3D3952);border-color:#3A3650;flex:0.7;margin:0 -6px;z-index:2;height:28px;border-radius:0 0 3px 3px;}
+  .key-w.active{background:linear-gradient(180deg,#E3DCF8,#D2C7F2);border-color:#A99AE0;}
+  .voice-pill{margin-left:auto;font-size:10px;color:#625B78;background:#F3F1FA;border:1px solid #DDD8EB;padding:5px 10px;border-radius:999px;white-space:nowrap;}
+  .voice-pill strong{color:var(--accent);font-family:"SF Mono","Menlo",Consolas,monospace;}
+
+  .strip{display:flex;gap:12px;height:150px;margin-top:4px;}
+  .strip-panel{background:var(--card);border:1px solid var(--card-border);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;min-width:0;}
+  .strip-title{font-size:11px;font-weight:700;color:#6A6482;text-transform:uppercase;letter-spacing:.7px;margin-bottom:10px;display:flex;align-items:center;gap:8px;}
+  .strip-title .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);}
+  .ai-panel{width:430px;}
+  .chat-msgs{display:flex;flex-direction:column;gap:8px;flex:1;}
+  .msg{font-size:11px;line-height:1.45;padding:8px 10px;border-radius:12px;max-width:92%;}
+  .msg.user{align-self:flex-end;background:var(--accent);color:#F8F6FF;border-bottom-right-radius:4px;}
+  .msg.ai{align-self:flex-start;background:#F2F0F8;color:#352F4A;border:1px solid #E1DDEC;border-bottom-left-radius:4px;}
+  .msg .role{display:block;font-size:9px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;margin-bottom:3px;opacity:.78;}
+  .chat-input{margin-top:8px;display:flex;gap:8px;}
+  .chat-input .field{flex:1;background:#F6F4FB;border:1px solid #DAD5E9;border-radius:10px;padding:8px 10px;font-size:11px;color:#7E7892;}
+  .chat-input .send{background:var(--accent);color:#fff;border:none;border-radius:10px;padding:8px 12px;font-size:11px;font-weight:700;}
+  .ac-panel{flex:1;}
+  .ac-top{display:flex;gap:8px;align-items:center;margin-bottom:8px;}
+  .btn{font-size:10px;font-weight:600;padding:6px 10px;border-radius:8px;border:1px solid #DAD5E9;background:#F3F1FA;color:#4D4764;}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+  .btn.record{background:var(--danger-soft);color:#B44A5C;border-color:#F0CCD2;}
+  .wave{flex:1;background:var(--inset);border:1px solid var(--inset-border);border-radius:10px;position:relative;overflow:hidden;min-height:0;}
+  .wave svg{width:100%;height:100%;display:block;}
+  .wave-meta{display:flex;gap:16px;margin-top:6px;font-size:10px;color:#625B78;}
+  .wave-meta span b{color:#3A3550;font-weight:600;font-family:"SF Mono","Menlo",Consolas,monospace;}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="brand">Tone<span>Morph</span></div>
+    <div class="tabs">
+      <div class="tab active">Synth</div>
+      <div class="tab">Effects</div>
+      <div class="tab">Presets</div>
+      <div class="tab">AI Assist</div>
+      <div class="tab">Audio Copy</div>
+    </div>
+    <div class="header-right">
+      <div class="meter-block">
+        <span class="meter-label">Output</span>
+        <div class="meter"><div class="meter-fill"></div></div>
+        <span class="meter-db">-12.4 dB</span>
+      </div>
+      <div class="audition">
+        <span class="audition-label">Audition</span>
+        <span class="kbd-hint">Z–M · A–L play notes</span>
+      </div>
+      <div class="gear">⚙</div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="row">
+      <div class="card osc">
+        <div class="card-title-row">
+          <div class="card-title">Oscillator 1 <span class="card-sub">Primary</span></div>
+          <div class="select">Sawtooth <span class="caret">▾</span></div>
+        </div>
+        <div class="osc-plot">
+          <svg viewBox="0 0 320 72" preserveAspectRatio="none">
+            <defs><linearGradient id="g1" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6A54C4" stop-opacity=".22"/><stop offset="100%" stop-color="#6A54C4" stop-opacity="0"/></linearGradient></defs>
+            <line x1="0" y1="36" x2="320" y2="36" stroke="#D9D5E8" stroke-width="1"/>
+            <path d="M0,50 L28,16 L56,50 L84,16 L112,50 L140,16 L168,50 L196,16 L224,50 L252,16 L280,50 L308,16 L320,30" fill="none" stroke="#6A54C4" stroke-width="2.2"/>
+            <path d="M0,50 L28,16 L56,50 L84,16 L112,50 L140,16 L168,50 L196,16 L224,50 L252,16 L280,50 L308,16 L320,30 L320,72 L0,72 Z" fill="url(#g1)"/>
+          </svg>
+          <div class="plot-label">440 Hz</div>
+        </div>
+        <div class="tone-unison"><div class="tu active">Tone</div><div class="tu">Unison</div></div>
+        <div class="sliders">
+          <div class="slider-row"><div class="lbl">Frequency</div><div class="track"><div class="fill" style="width:36%"></div><div class="thumb" style="left:36%"></div></div><div class="val">440.0 Hz</div></div>
+          <div class="slider-row"><div class="lbl">Octave</div><div class="track"><div class="fill" style="width:50%"></div><div class="thumb" style="left:50%"></div></div><div class="val">0</div></div>
+          <div class="slider-row"><div class="lbl">Phase</div><div class="track"><div class="fill" style="width:0%"></div><div class="thumb" style="left:0%"></div></div><div class="val">0.00</div></div>
+          <div class="slider-row"><div class="lbl">Gain</div><div class="track"><div class="fill" style="width:72%"></div><div class="thumb" style="left:72%"></div></div><div class="val">-2.9 dB</div></div>
+          <div class="slider-row"><div class="lbl">Detune</div><div class="track"><div class="fill" style="width:50%"></div><div class="thumb" style="left:50%"></div></div><div class="val">0 ct</div></div>
+        </div>
+      </div>
+
+      <div class="card osc">
+        <div class="card-title-row">
+          <div class="card-title">Oscillator 2 <span class="card-sub">Support</span></div>
+          <div class="select">Square <span class="caret">▾</span></div>
+        </div>
+        <div class="osc-plot">
+          <svg viewBox="0 0 320 72" preserveAspectRatio="none">
+            <defs><linearGradient id="g2" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#C86A7A" stop-opacity=".16"/><stop offset="100%" stop-color="#C86A7A" stop-opacity="0"/></linearGradient></defs>
+            <line x1="0" y1="36" x2="320" y2="36" stroke="#D9D5E8" stroke-width="1"/>
+            <path d="M0,52 L0,20 L40,20 L40,52 L80,52 L80,20 L120,20 L120,52 L160,52 L160,20 L200,20 L200,52 L240,52 L240,20 L280,20 L280,52 L320,52 L320,20" fill="none" stroke="#C86A7A" stroke-width="2.2"/>
+            <path d="M0,52 L0,20 L40,20 L40,52 L80,52 L80,20 L120,20 L120,52 L160,52 L160,20 L200,20 L200,52 L240,52 L240,20 L280,20 L280,52 L320,52 L320,20 L320,72 L0,72 Z" fill="url(#g2)"/>
+          </svg>
+          <div class="plot-label">220 Hz</div>
+        </div>
+        <div class="tone-unison"><div class="tu active">Tone</div><div class="tu">Unison</div></div>
+        <div class="sliders">
+          <div class="slider-row"><div class="lbl">Frequency</div><div class="track"><div class="fill" style="width:24%;background:linear-gradient(90deg,#D07A8A,#C86A7A)"></div><div class="thumb" style="left:24%;border-color:#C86A7A"></div></div><div class="val">220.0 Hz</div></div>
+          <div class="slider-row"><div class="lbl">Octave</div><div class="track"><div class="fill" style="width:37%;background:linear-gradient(90deg,#D07A8A,#C86A7A)"></div><div class="thumb" style="left:37%;border-color:#C86A7A"></div></div><div class="val">-1</div></div>
+          <div class="slider-row"><div class="lbl">Phase</div><div class="track"><div class="fill" style="width:0%;background:linear-gradient(90deg,#D07A8A,#C86A7A)"></div><div class="thumb" style="left:0%;border-color:#C86A7A"></div></div><div class="val">0.00</div></div>
+          <div class="slider-row"><div class="lbl">Gain</div><div class="track"><div class="fill" style="width:48%;background:linear-gradient(90deg,#D07A8A,#C86A7A)"></div><div class="thumb" style="left:48%;border-color:#C86A7A"></div></div><div class="val">-6.4 dB</div></div>
+          <div class="slider-row"><div class="lbl">Detune</div><div class="track"><div class="fill" style="width:53%;background:linear-gradient(90deg,#D07A8A,#C86A7A)"></div><div class="thumb" style="left:53%;border-color:#C86A7A"></div></div><div class="val">+7 ct</div></div>
+        </div>
+      </div>
+
+      <div class="card osc">
+        <div class="card-title-row">
+          <div class="card-title">Oscillator 3 <span class="card-sub">Texture</span></div>
+          <div class="select">Sine <span class="caret">▾</span></div>
+        </div>
+        <div class="osc-plot">
+          <svg viewBox="0 0 320 72" preserveAspectRatio="none">
+            <defs><linearGradient id="g3" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#4E8FA8" stop-opacity=".16"/><stop offset="100%" stop-color="#4E8FA8" stop-opacity="0"/></linearGradient></defs>
+            <line x1="0" y1="36" x2="320" y2="36" stroke="#D9D5E8" stroke-width="1"/>
+            <path d="M0,36 C20,10 40,10 60,36 C80,62 100,62 120,36 C140,10 160,10 180,36 C200,62 220,62 240,36 C260,10 280,10 300,36 C310,49 315,49 320,36" fill="none" stroke="#4E8FA8" stroke-width="2.2"/>
+            <path d="M0,36 C20,10 40,10 60,36 C80,62 100,62 120,36 C140,10 160,10 180,36 C200,62 220,62 240,36 C260,10 280,10 300,36 C310,49 315,49 320,36 L320,72 L0,72 Z" fill="url(#g3)"/>
+          </svg>
+          <div class="plot-label">880 Hz</div>
+        </div>
+        <div class="tone-unison"><div class="tu active">Tone</div><div class="tu">Unison</div></div>
+        <div class="sliders">
+          <div class="slider-row"><div class="lbl">Frequency</div><div class="track"><div class="fill" style="width:62%;background:linear-gradient(90deg,#67A3BA,#4E8FA8)"></div><div class="thumb" style="left:62%;border-color:#4E8FA8"></div></div><div class="val">880.0 Hz</div></div>
+          <div class="slider-row"><div class="lbl">Octave</div><div class="track"><div class="fill" style="width:63%;background:linear-gradient(90deg,#67A3BA,#4E8FA8)"></div><div class="thumb" style="left:63%;border-color:#4E8FA8"></div></div><div class="val">+1</div></div>
+          <div class="slider-row"><div class="lbl">Phase</div><div class="track"><div class="fill" style="width:10%;background:linear-gradient(90deg,#67A3BA,#4E8FA8)"></div><div class="thumb" style="left:10%;border-color:#4E8FA8"></div></div><div class="val">0.10</div></div>
+          <div class="slider-row"><div class="lbl">Gain</div><div class="track"><div class="fill" style="width:30%;background:linear-gradient(90deg,#67A3BA,#4E8FA8)"></div><div class="thumb" style="left:30%;border-color:#4E8FA8"></div></div><div class="val">-10.5 dB</div></div>
+          <div class="slider-row"><div class="lbl">Detune</div><div class="track"><div class="fill" style="width:50%;background:linear-gradient(90deg,#67A3BA,#4E8FA8)"></div><div class="thumb" style="left:50%;border-color:#4E8FA8"></div></div><div class="val">0 ct</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="flex:1;min-height:0;">
+      <div class="card filter-card">
+        <div class="card-title-row">
+          <div class="card-title">Filter <span class="card-sub">Shape</span></div>
+          <div class="select">Low Pass <span class="caret">▾</span></div>
+        </div>
+        <div class="filter-plot">
+          <svg viewBox="0 0 500 150" preserveAspectRatio="none">
+            <defs><linearGradient id="fg" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6A54C4" stop-opacity=".18"/><stop offset="100%" stop-color="#6A54C4" stop-opacity="0"/></linearGradient></defs>
+            <g stroke="#D9D5E8" stroke-width="1">
+              <line x1="0" y1="30" x2="500" y2="30"/><line x1="0" y1="65" x2="500" y2="65"/>
+              <line x1="0" y1="100" x2="500" y2="100"/><line x1="0" y1="130" x2="500" y2="130"/>
+              <line x1="83" y1="0" x2="83" y2="150"/><line x1="166" y1="0" x2="166" y2="150"/>
+              <line x1="250" y1="0" x2="250" y2="150"/><line x1="333" y1="0" x2="333" y2="150"/><line x1="416" y1="0" x2="416" y2="150"/>
+            </g>
+            <g font-family="'SF Mono',Menlo,Consolas,monospace" font-size="8" fill="#8A85A0">
+              <text x="5" y="28">+12</text><text x="5" y="63">0</text><text x="5" y="98">-12</text><text x="5" y="128">-24</text>
+              <text x="70" y="145">100</text><text x="150" y="145">500</text><text x="235" y="145">1k</text><text x="318" y="145">5k</text><text x="400" y="145">10k</text>
+            </g>
+            <path d="M0,65 C120,65 220,64 290,58 C330,53 350,38 370,70 C385,98 410,120 500,135" fill="none" stroke="#6A54C4" stroke-width="2.6"/>
+            <path d="M0,65 C120,65 220,64 290,58 C330,53 350,38 370,70 C385,98 410,120 500,135 L500,150 L0,150 Z" fill="url(#fg)"/>
+            <line x1="345" y1="0" x2="345" y2="150" stroke="#6A54C4" stroke-width="1" stroke-dasharray="4 3" opacity=".45"/>
+            <circle cx="345" cy="58" r="4" fill="#FBFAFF" stroke="#6A54C4" stroke-width="2"/>
+          </svg>
+        </div>
+        <div class="filter-controls">
+          <!-- knobs reuse same structure with purple accent -->
+          <div class="knob-wrap">
+            <svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 1 1 36.5 30" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="33" y2="15" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg>
+            <div class="klabel">Cutoff</div><div class="kval">2.4 kHz</div>
+          </div>
+          <div class="knob-wrap">
+            <svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 18 5.5" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="14" y2="12" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg>
+            <div class="klabel">Resonance</div><div class="kval">18%</div>
+          </div>
+          <div class="knob-wrap">
+            <svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 12 11" fill="none" stroke="#C86A7A" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="11" y2="17" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg>
+            <div class="klabel">Drive</div><div class="kval">1.8 dB</div>
+          </div>
+          <div class="knob-wrap">
+            <svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 28 7" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="27" y2="10" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg>
+            <div class="klabel">Key Track</div><div class="kval">35%</div>
+          </div>
+          <div class="knob-wrap">
+            <svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 22 5" fill="none" stroke="#4E8FA8" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="20" y2="9" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg>
+            <div class="klabel">Env Amt</div><div class="kval">+24%</div>
+          </div>
+          <div style="flex:1"></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;justify-content:center;padding-right:4px;">
+            <div style="font-size:10px;color:#625B78;">Filter envelope follows amp</div>
+            <div style="font-size:10px;color:#7E7892;">Low-pass 24 dB/oct</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card env-card">
+        <div class="card-title-row">
+          <div class="card-title">Envelopes <span class="card-sub">Movement</span></div>
+          <div style="font-size:10px;color:#7E7892;">Amp + Filter</div>
+        </div>
+        <div class="env-grid">
+          <div class="env-panel">
+            <div class="env-title">Amp Envelope</div>
+            <div class="env-plot">
+              <svg viewBox="0 0 300 72" preserveAspectRatio="none">
+                <line x1="0" y1="58" x2="300" y2="58" stroke="#D9D5E8" stroke-width="1"/>
+                <path d="M10,58 L45,10 L110,28 L210,28 L280,58" fill="none" stroke="#6A54C4" stroke-width="2.2"/>
+                <path d="M10,58 L45,10 L110,28 L210,28 L280,58 L10,58 Z" fill="#6A54C4" fill-opacity=".10"/>
+                <circle cx="45" cy="10" r="3" fill="#FBFAFF" stroke="#6A54C4" stroke-width="1.5"/>
+                <circle cx="110" cy="28" r="3" fill="#FBFAFF" stroke="#6A54C4" stroke-width="1.5"/>
+                <circle cx="210" cy="28" r="3" fill="#FBFAFF" stroke="#6A54C4" stroke-width="1.5"/>
+                <g font-family="'SF Mono',Menlo,Consolas,monospace" font-size="8" fill="#8A85A0"><text x="24" y="70">A</text><text x="75" y="70">D</text><text x="155" y="70">S</text><text x="242" y="70">R</text></g>
+              </svg>
+            </div>
+            <div class="knob-row">
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 10.5 12.5" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="12" y2="18" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Attack</div><div class="kval">12 ms</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 26 6.5" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="25" y2="10" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Decay</div><div class="kval">180 ms</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 1 1 34 33" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="32" y2="28" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Sustain</div><div class="kval">72%</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 33 9" fill="none" stroke="#6A54C4" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="30" y2="12" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Release</div><div class="kval">240 ms</div></div>
+            </div>
+          </div>
+          <div class="env-panel">
+            <div class="env-title">Filter Envelope</div>
+            <div class="env-plot">
+              <svg viewBox="0 0 300 72" preserveAspectRatio="none">
+                <line x1="0" y1="58" x2="300" y2="58" stroke="#D9D5E8" stroke-width="1"/>
+                <path d="M10,58 L30,12 L90,40 L200,46 L270,58" fill="none" stroke="#4E8FA8" stroke-width="2.2"/>
+                <path d="M10,58 L30,12 L90,40 L200,46 L270,58 L10,58 Z" fill="#4E8FA8" fill-opacity=".10"/>
+                <circle cx="30" cy="12" r="3" fill="#FBFAFF" stroke="#4E8FA8" stroke-width="1.5"/>
+                <circle cx="90" cy="40" r="3" fill="#FBFAFF" stroke="#4E8FA8" stroke-width="1.5"/>
+                <circle cx="200" cy="46" r="3" fill="#FBFAFF" stroke="#4E8FA8" stroke-width="1.5"/>
+                <g font-family="'SF Mono',Menlo,Consolas,monospace" font-size="8" fill="#8A85A0"><text x="18" y="70">A</text><text x="58" y="70">D</text><text x="140" y="70">S</text><text x="232" y="70">R</text></g>
+              </svg>
+            </div>
+            <div class="knob-row">
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 8 22" fill="none" stroke="#4E8FA8" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="10" y2="24" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Attack</div><div class="kval">4 ms</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 22 5" fill="none" stroke="#4E8FA8" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="20" y2="9" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Decay</div><div class="kval">320 ms</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 14 9" fill="none" stroke="#4E8FA8" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="14" y2="12" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Sustain</div><div class="kval">20%</div></div>
+              <div class="knob-wrap"><svg class="knob-svg" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#E2DEEE" stroke-width="3.5"/><path d="M 9.2 34.8 A 17 17 0 0 1 28 7" fill="none" stroke="#4E8FA8" stroke-width="3.5" stroke-linecap="round"/><circle cx="22" cy="22" r="12.5" fill="#F7F6FC" stroke="#D8D4E8" stroke-width="1"/><line x1="22" y1="22" x2="27" y2="10" stroke="#2A2242" stroke-width="1.8" stroke-linecap="round"/><circle cx="22" cy="22" r="2" fill="#2A2242"/></svg><div class="klabel">Release</div><div class="kval">180 ms</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card keyboard-card" style="padding:8px 14px;">
+      <div class="kbd-label">Audition</div>
+      <div class="keys">
+        <div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div>
+        <div class="key-w"></div><div class="key-w black"></div><div class="key-w active"></div><div class="key-w black"></div><div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div>
+        <div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div>
+        <div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div><div class="key-w black"></div><div class="key-w"></div>
+        <div class="key-w"></div>
+      </div>
+      <div class="voice-pill">Voices <strong>3 / 16</strong></div>
+    </div>
+
+    <div class="strip">
+      <div class="strip-panel ai-panel">
+        <div class="strip-title"><span class="dot"></span>AI Assist <span style="margin-left:auto;font-size:10px;color:#7E7892;font-weight:500;text-transform:none;letter-spacing:0;">same token system</span></div>
+        <div class="chat-msgs">
+          <div class="msg user"><span class="role">You</span>Make a warm pluck with a short filter sweep.</div>
+          <div class="msg ai"><span class="role">ToneMorph</span>Set a fast amp attack, short decay, low sustain, and opened the filter envelope to +38%.</div>
+        </div>
+        <div class="chat-input"><div class="field">Describe a sound…</div><div class="send">Send</div></div>
+      </div>
+      <div class="strip-panel ac-panel">
+        <div class="strip-title"><span class="dot" style="background:#4E8FA8"></span>Audio Copy <span style="margin-left:auto;font-size:10px;color:#7E7892;font-weight:500;text-transform:none;letter-spacing:0;">waveform / trim / playhead</span></div>
+        <div class="ac-top">
+          <div class="btn">Upload Clip</div>
+          <div class="btn record">● Record</div>
+          <div class="btn primary">Separate Stems</div>
+          <div style="margin-left:auto;font-size:10px;color:#625B78;">Source: <b style="color:#3A3550">input.wav</b> · 2.4 s</div>
+        </div>
+        <div class="wave">
+          <svg viewBox="0 0 700 90" preserveAspectRatio="none">
+            <defs><linearGradient id="wg" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6A54C4" stop-opacity=".55"/><stop offset="100%" stop-color="#6A54C4" stop-opacity=".10"/></linearGradient></defs>
+            <rect x="70" y="0" width="420" height="90" fill="#6A54C4" fill-opacity=".05"/>
+            <line x1="70" y1="0" x2="70" y2="90" stroke="#6A54C4" stroke-width="1.5"/>
+            <line x1="490" y1="0" x2="490" y2="90" stroke="#6A54C4" stroke-width="1.5"/>
+            <g fill="url(#wg)">
+              <rect x="10" y="40" width="4" height="10" rx="1"/><rect x="18" y="34" width="4" height="22" rx="1"/><rect x="26" y="28" width="4" height="34" rx="1"/>
+              <rect x="34" y="22" width="4" height="46" rx="1"/><rect x="42" y="18" width="4" height="54" rx="1"/><rect x="50" y="24" width="4" height="42" rx="1"/>
+              <rect x="58" y="30" width="4" height="30" rx="1"/><rect x="66" y="20" width="4" height="50" rx="1"/><rect x="74" y="12" width="4" height="66" rx="1"/>
+              <rect x="82" y="8" width="4" height="74" rx="1"/><rect x="90" y="14" width="4" height="62" rx="1"/><rect x="98" y="10" width="4" height="70" rx="1"/>
+              <rect x="106" y="16" width="4" height="58" rx="1"/><rect x="114" y="22" width="4" height="46" rx="1"/><rect x="122" y="12" width="4" height="66" rx="1"/>
+              <rect x="130" y="6" width="4" height="78" rx="1"/><rect x="138" y="10" width="4" height="70" rx="1"/><rect x="146" y="18" width="4" height="54" rx="1"/>
+              <rect x="154" y="24" width="4" height="42" rx="1"/><rect x="162" y="16" width="4" height="58" rx="1"/><rect x="170" y="8" width="4" height="74" rx="1"/>
+              <rect x="178" y="12" width="4" height="66" rx="1"/><rect x="186" y="20" width="4" height="50" rx="1"/><rect x="194" y="26" width="4" height="38" rx="1"/>
+              <rect x="202" y="18" width="4" height="54" rx="1"/><rect x="210" y="10" width="4" height="70" rx="1"/><rect x="218" y="6" width="4" height="78" rx="1"/>
+              <rect x="226" y="14" width="4" height="62" rx="1"/><rect x="234" y="22" width="4" height="46" rx="1"/><rect x="242" y="16" width="4" height="58" rx="1"/>
+              <rect x="250" y="10" width="4" height="70" rx="1"/><rect x="258" y="18" width="4" height="54" rx="1"/><rect x="266" y="24" width="4" height="42" rx="1"/>
+              <rect x="274" y="14" width="4" height="62" rx="1"/><rect x="282" y="8" width="4" height="74" rx="1"/><rect x="290" y="12" width="4" height="66" rx="1"/>
+              <rect x="298" y="20" width="4" height="50" rx="1"/><rect x="306" y="28" width="4" height="34" rx="1"/><rect x="314" y="18" width="4" height="54" rx="1"/>
+              <rect x="322" y="10" width="4" height="70" rx="1"/><rect x="330" y="16" width="4" height="58" rx="1"/><rect x="338" y="24" width="4" height="42" rx="1"/>
+              <rect x="346" y="20" width="4" height="50" rx="1"/><rect x="354" y="12" width="4" height="66" rx="1"/><rect x="362" y="8" width="4" height="74" rx="1"/>
+              <rect x="370" y="14" width="4" height="62" rx="1"/><rect x="378" y="22" width="4" height="46" rx="1"/><rect x="386" y="28" width="4" height="34" rx="1"/>
+              <rect x="394" y="20" width="4" height="50" rx="1"/><rect x="402" y="14" width="4" height="62" rx="1"/><rect x="410" y="18" width="4" height="54" rx="1"/>
+              <rect x="418" y="24" width="4" height="42" rx="1"/><rect x="426" y="30" width="4" height="30" rx="1"/><rect x="434" y="26" width="4" height="38" rx="1"/>
+              <rect x="442" y="20" width="4" height="50" rx="1"/><rect x="450" y="16" width="4" height="58" rx="1"/><rect x="458" y="24" width="4" height="42" rx="1"/>
+              <rect x="466" y="30" width="4" height="30" rx="1"/><rect x="474" y="34" width="4" height="22" rx="1"/><rect x="482" y="28" width="4" height="34" rx="1"/>
+              <rect x="490" y="36" width="4" height="18" rx="1"/><rect x="498" y="40" width="4" height="10" rx="1"/><rect x="506" y="42" width="4" height="6" rx="1"/>
+              <rect x="560" y="40" width="4" height="10" rx="1"/><rect x="568" y="36" width="4" height="18" rx="1"/><rect x="576" y="30" width="4" height="30" rx="1"/>
+              <rect x="584" y="24" width="4" height="42" rx="1"/><rect x="592" y="28" width="4" height="34" rx="1"/><rect x="600" y="34" width="4" height="22" rx="1"/>
+              <rect x="608" y="38" width="4" height="14" rx="1"/><rect x="640" y="42" width="4" height="6" rx="1"/>
+            </g>
+            <line x1="300" y1="0" x2="300" y2="90" stroke="#D35F72" stroke-width="1.5"/>
+            <path d="M294,0 L306,0 L300,8 Z" fill="#D35F72"/>
+          </svg>
+        </div>
+        <div class="wave-meta">
+          <span>Selection <b>0.24s – 1.68s</b></span>
+          <span>Playhead <b>1.02s</b></span>
+          <span style="margin-left:auto;color:#6A54C4;font-weight:600;">Stem ready: Bass</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

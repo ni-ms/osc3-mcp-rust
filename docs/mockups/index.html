@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToneMorph UI Polish — Mockup Directions</title>
+<style>
+  :root { --bg:#F4F4F8; --card:#FFFFFF; --border:#DADAE5; --text:#232336; --muted:#5E5E74; --accent:#5B57C6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  .wrap { max-width: 980px; margin: 40px auto; padding: 0 24px 48px; }
+  h1 { margin:0 0 8px; font-size: 28px; letter-spacing:-.2px; }
+  .lede { margin:0 0 24px; color:var(--muted); max-width: 760px; }
+  .note { background:#EEF0FA; border:1px solid #D7D9EE; border-radius:10px; padding:12px 14px; color:#3F3F63; font-size:14px; margin:0 0 28px; }
+  .grid { display:flex; gap:16px; flex-wrap:wrap; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; flex:1 1 280px; box-shadow:0 1px 2px rgba(20,20,40,.04); }
+  .tag { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; color:var(--accent); background:#ECEBFA; padding:4px 8px; border-radius:999px; margin-bottom:10px; }
+  h2 { margin:0 0 8px; font-size:20px; }
+  h2 a { color:inherit; text-decoration:none; border-bottom:2px solid #D8D7F0; }
+  h2 a:hover { color:var(--accent); border-bottom-color:var(--accent); }
+  p { margin:0 0 10px; color:#3E3E52; font-size:14px; }
+  .meta { font-size:12px; color:var(--muted); margin-top:12px; }
+  ul { margin:8px 0 0; padding-left:18px; color:#3E3E52; font-size:14px; }
+  footer { margin-top:28px; font-size:13px; color:var(--muted); }
+  code { background:#F0F0F5; padding:1px 5px; border-radius:4px; font-size:12px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ToneMorph UI polish — 3 light-theme directions</h1>
+    <p class="lede">Static mockups for the ToneMorph synth plugin (Vizia GUI). Each shows the <strong>Synth</strong> tab in detail and a bottom strip with <strong>AI Assist</strong> and <strong>Audio Copy</strong> in the same visual system. No source code was changed.</p>
+    <div class="note">
+      <strong>Implementation note (for later):</strong> the real GUI is Vizia (CSS subset, Skia drawing). Avoid CSS grid; fake blur with tint/border/shadow; and never run more than one Vizia timer (animated visuals must share the header meter tick).
+      Research: <a href="../research/ui-polish-research.md">docs/research/ui-polish-research.md</a>.
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="tag">Direction A</div>
+        <h2><a href="./direction-a.html">Linen Studio</a></h2>
+        <p>A calm, warm off-white “studio paper” direction focused on readability and restraint. It uses a linen background, opaque cards, soft neutral shadows, and a single teal accent to make state and values obvious without visual noise. The result feels closest to pro utility tools (FabFilter/iZotope clarity): disciplined type, 8px rhythm, clear slider tracks, and functional plots that read as instruments rather than decoration.</p>
+        <div class="meta">Accent: studio teal · Mood: editorial, precise, calm</div>
+      </div>
+
+      <div class="card">
+        <div class="tag">Direction B</div>
+        <h2><a href="./direction-b.html">Aurora Glass (Polished)</a></h2>
+        <p>An evolution of ToneMorph’s existing lavender identity, but cleaned up to “premium.” The saturated gradient is calmed, cards become more opaque for contrast, typography and spacing are normalized, and violet remains the primary interaction accent while module colors are muted and secondary. It keeps the friendly glass/synth personality users already recognize, while fixing the current washiness (contrast, hierarchy, competing accents, inconsistent surfaces).</p>
+        <div class="meta">Accent: violet · Mood: familiar, soft, premium</div>
+      </div>
+
+      <div class="card">
+        <div class="tag">Direction C</div>
+        <h2><a href="./direction-c.html">Paper Instrument</a></h2>
+        <p>A bright, crisp instrument-panel direction with white surfaces, cool gray structure, and confident indigo accent. It leans into clarity and information density: stronger section labeling, sharper borders, rectangular meter/keys, and high-contrast plots. This feels more “modern hardware device / Ableton-adjacent” than glassy, trading softness for precision while staying light, approachable, and easy to scan during sound design.</p>
+        <div class="meta">Accent: electric indigo · Mood: technical, crisp, confident</div>
+      </div>
+    </div>
+
+    <footer>
+      <p><strong>Files:</strong> <code>docs/mockups/direction-a.html</code>, <code>docs/mockups/direction-b.html</code>, <code>docs/mockups/direction-c.html</code>, <code>docs/mockups/index.html</code>, <code>docs/research/ui-polish-research.md</code>.</p>
+    </footer>
+  </div>
+</body>
+</html>
