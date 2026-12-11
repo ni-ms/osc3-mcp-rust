@@ -51,10 +51,10 @@ impl PeakMeter {
 /// stylesheet only governs sizing/rounding here.
 pub const METER_CSS: &str = r#"
     .level-meter {
-        width: 160px;
-        height: 7px;
+        width: 224px;
+        height: 14px;
         corner-radius: 2px;
-        background-color: #E1E4EC;
+        background-color: transparent;
         border-width: 0px;
     }
 "#;
@@ -63,6 +63,19 @@ pub const METER_CSS: &str = r#"
 const DB_FLOOR: f32 = -60.0;
 /// Redraw cadence for the animated fill (~30 fps).
 const REFRESH: Duration = Duration::from_millis(33);
+/// Space reserved for the dB readout to the right of the bar.
+const LABEL_W: f32 = 56.0;
+const LABEL_GAP: f32 = 8.0;
+
+/// Format a linear-gain peak as a dB readout for the header.
+pub(crate) fn format_db(peak: f32) -> String {
+    let peak = peak.max(0.0);
+    if peak <= 1e-6 {
+        return "-inf dB".to_owned();
+    }
+    let db = (20.0 * peak.log10()).max(-99.9);
+    format!("{db:.1} dB")
+}
 
 /// An animated horizontal output meter. Reads [`PeakMeter`] each redraw tick and
 /// paints a green→amber→red fill that tracks the published (audio-decayed) peak.
@@ -108,37 +121,71 @@ impl Meter {
         let db = 20.0 * peak.max(1e-6).log10();
         let norm = ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
 
-        let radius = bounds.h * 0.5;
-
-        let pad = 1.0;
-        let track_w = bounds.w - pad * 2.0;
-        let fill_w = (track_w * norm).max(0.0);
-
-        if fill_w <= 0.0 {
-            return;
-        }
-
-        let color = if db >= -3.0 {
-            vg::Color::from_argb(255, 238, 154, 138) // soft red
-        } else if db >= -12.0 {
-            vg::Color::from_argb(255, 240, 200, 106) // amber
+        let show_label = bounds.w >= 200.0;
+        let bar_w_total = if show_label {
+            (bounds.w - LABEL_W - LABEL_GAP).max(0.0)
         } else {
-            vg::Color::from_argb(255, 70, 184, 158) // teal-green
+            bounds.w
         };
 
-        let rect = vg::Rect::new(
-            bounds.x + pad,
-            bounds.y + pad,
-            bounds.x + pad + fill_w,
-            bounds.y + bounds.h - pad,
-        );
+        // Draw bar centered vertically as a 7px track regardless of total height.
+        let bar_h = 7.0_f32.min(bounds.h);
+        let bar_y = bounds.y + (bounds.h - bar_h) * 0.5;
+        let radius = bar_h * 0.5;
 
-        let mut paint = vg::Paint::default();
-        paint.set_anti_alias(true);
-        paint.set_style(vg::PaintStyle::Fill);
-        paint.set_color(color);
-        paint.set_alpha_f(opacity);
-        canvas.draw_round_rect(rect, radius, radius, &paint);
+        let pad = 1.0;
+        let track_w = (bar_w_total - pad * 2.0).max(0.0);
+        let fill_w = (track_w * norm).max(0.0);
+
+        // Track background only in the wide (labeled) layout; the narrow/legacy
+        // mode leaves the background to CSS so existing draw tests stay stable.
+        if show_label {
+            let track_rect = vg::Rect::new(bounds.x, bar_y, bounds.x + bar_w_total, bar_y + bar_h);
+            let mut track_paint = vg::Paint::default();
+            track_paint.set_anti_alias(true);
+            track_paint.set_style(vg::PaintStyle::Fill);
+            track_paint.set_color(vg::Color::from_argb(255, 225, 228, 236)); // #E1E4EC
+            track_paint.set_alpha_f(opacity);
+            canvas.draw_round_rect(track_rect, radius, radius, &track_paint);
+        }
+
+        if fill_w > 0.0 {
+            let color = if db >= -3.0 {
+                vg::Color::from_argb(255, 238, 154, 138) // soft red
+            } else if db >= -12.0 {
+                vg::Color::from_argb(255, 240, 200, 106) // amber
+            } else {
+                vg::Color::from_argb(255, 70, 184, 158) // teal-green
+            };
+
+            let rect = vg::Rect::new(
+                bounds.x + pad,
+                bar_y + pad,
+                bounds.x + pad + fill_w,
+                bar_y + bar_h - pad,
+            );
+
+            let mut paint = vg::Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_style(vg::PaintStyle::Fill);
+            paint.set_color(color);
+            paint.set_alpha_f(opacity);
+            canvas.draw_round_rect(rect, radius, radius, &paint);
+        }
+
+        if show_label {
+            let text = format_db(peak);
+            let mut font = vg::Font::default();
+            font.set_size(10.0);
+            let mut paint = vg::Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_style(vg::PaintStyle::Fill);
+            paint.set_color(vg::Color::from_argb(255, 95, 103, 122)); // #5F677A
+            paint.set_alpha_f(opacity);
+            let tx = bounds.x + bar_w_total + LABEL_GAP;
+            let ty = bounds.y + bounds.h * 0.5 + 3.5;
+            canvas.draw_str(&text, (tx, ty), &font, &paint);
+        }
     }
 }
 

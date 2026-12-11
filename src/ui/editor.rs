@@ -1,4 +1,4 @@
-use super::graph::Graph;
+use super::graph::{Graph, db_norm, freq_norm};
 use super::settings::{self, SETTINGS_CSS};
 use super::{Meter, ParamKnob, PeakMeter, TabDefinition, TabSwitcher};
 use crate::parameter_access::emit_set;
@@ -229,7 +229,7 @@ fn glass_oscillator(
                     })
                 })
                 .collect();
-            Graph::show(cx, paths, accent, 58.0);
+            Graph::show_osc(cx, paths, accent, 72.0, hz);
         });
         TabSwitcher::build(
             cx,
@@ -299,18 +299,26 @@ fn filter_panel(cx: &mut Context) {
                 let rate = f32::from_bits(rate);
                 let mut filter = crate::dsp::filter::BiquadFilter::new(rate);
                 filter.set_coefficients(FilterMode::from_index(mode), cutoff, resonance);
+                let min_hz = 20.0_f32;
                 let top = 20000.0_f32.min(rate * 0.49);
+                let db_min = -30.0_f32;
+                let db_max = 12.0_f32;
                 let curve = Graph::curve(|x| {
-                    let db = filter.magnitude_db(20.0 * (top / 20.0).powf(x));
-                    (18.0 - db.clamp(-42.0, 18.0)) / 60.0
+                    let hz = min_hz * (top / min_hz).powf(x);
+                    let db = filter.magnitude_db(hz);
+                    1.0 - db_norm(db.clamp(db_min, db_max), db_min, db_max)
                 });
-                Graph::show(cx, vec![curve], ColorPalette::FILTER_ACCENT, 56.0);
-                HStack::new(cx, |cx| {
-                    Label::new(cx, "20 Hz").class("axis-label");
-                    Element::new(cx).width(Stretch(1.0));
-                    Label::new(cx, format!("{:.1} kHz", top / 1000.0)).class("axis-label");
-                })
-                .height(Pixels(14.0));
+                let cutoff_db = filter.magnitude_db(cutoff.clamp(min_hz, top));
+                Graph::show_filter(
+                    cx,
+                    curve,
+                    ColorPalette::FILTER_ACCENT,
+                    150.0,
+                    min_hz,
+                    top,
+                    cutoff.clamp(min_hz, top),
+                    cutoff_db,
+                );
             },
         );
         HStack::new(cx, |cx| {
@@ -369,7 +377,7 @@ fn envelope_panel(cx: &mut Context) {
                             0.94 - 0.88 * level
                         });
                         let env_color = if filter { ColorPalette::ENV_FILTER } else { ColorPalette::ENV_AMP };
-                        Graph::show(cx, vec![curve], env_color, 40.0);
+                        Graph::show_adsr(cx, curve, env_color, 72.0, a, d, hold, r, s);
                     },
                 );
                 HStack::new(cx, |cx| {
@@ -599,12 +607,9 @@ pub(crate) fn create(
                 HStack::new(cx, move |cx| {
                     HStack::new(cx, move |cx| {
                         Label::new(cx, "OUTPUT").class("meter-label");
-                        VStack::new(cx, |cx| {
-                            Meter::new(cx, meter.clone())
-                                .width(Pixels(160.0))
-                                .height(Pixels(7.0));
-                        })
-                        .class("meter-track");
+                        Meter::new(cx, meter.clone())
+                            .width(Pixels(224.0))
+                            .height(Pixels(14.0));
                     })
                     .class("meter-block");
                     settings::settings_button(cx);

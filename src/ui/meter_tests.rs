@@ -40,3 +40,17 @@ fn meter_timer_requests_a_redraw_after_startup() {
             .contains(&meter)
     );
 }
+
+#[test]
+fn format_db_shows_inf_when_silent_and_one_decimal_when_active() {
+    assert_eq!(format_db(0.0), "-inf dB");
+    assert_eq!(format_db(1e-7), "-inf dB");
+    assert_eq!(format_db(1.0), "0.0 dB");
+    assert_eq!(format_db(0.5), "-6.0 dB");
+    assert_eq!(format_db(0.1), "-20.0 dB");
+    // A typical level between steps.
+    let s = format_db(0.2399);
+    assert!(s.ends_with(" dB"));
+    assert!(s.starts_with("-12."));
+}
+
