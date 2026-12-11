@@ -2,26 +2,25 @@ use vizia_plug::vizia::prelude::*;
 
 pub const TABSWITCHER_THEME: &str = r#"
 .tabbar {
-  background-color: #101724;
-  border-width: 0px 0px 1px 0px;
-  border-color: #293346;
-  padding: 6px;
+  background-color: transparent;
+  border-width: 0px;
+  padding: 0px;
   alignment: left;
   min-width: 0px;
 }
-.tabbar-inner { gap: 4px; alignment: left; width: 1s; min-width: 0px; }
+.tabbar-inner { gap: 4px; alignment: left; width: auto; min-width: 0px; }
 button.tab {
   background-color: transparent;
-  color: #94A3B8;
-  border-width: 0px;
-  corner-radius: 6px;
+  color: #6A7184;
+  border-width: 1px;
+  border-color: transparent;
+  corner-radius: 7px;
   padding-left: 12px;
   padding-right: 12px;
   font-size: 11px;
   font-weight: 600;
   alignment: center;
   min-width: 0px;
-  transition: background-color 120ms, color 120ms;
 }
 button.tab .tab-label {
   width: 1s;
@@ -31,8 +30,8 @@ button.tab .tab-label {
   overflow: hidden;
   text-wrap: nowrap;
 }
-button.tab:hover { background-color: #1C2738; color: #F8FAFC; }
-button.tab.active { background-color: #2C355A; color: #C7D2FE; }
+button.tab:hover { background-color: #EAECF3; color: #1F2433; }
+button.tab.active { background-color: #FFFFFF; color: #4B63D6; border-color: #D4D9E8; }
 "#;
 
 #[derive(Clone, Debug, Data, PartialEq)]

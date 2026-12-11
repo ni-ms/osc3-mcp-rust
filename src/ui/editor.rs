@@ -12,19 +12,25 @@ use vizia_plug::{ViziaState, ViziaTheming, create_vizia_editor};
 
 struct ColorPalette;
 impl ColorPalette {
-    pub const FILTER_ACCENT: Color = Color::rgb(168, 85, 247); // Purple
-    pub const TEXT_MED: Color = Color::rgb(148, 163, 184);
+    pub const FILTER_ACCENT: Color = Color::rgb(75, 99, 214); // Indigo
+    pub const OSC1: Color = Color::rgb(75, 99, 214);
+    pub const OSC2: Color = Color::rgb(212, 106, 90);
+    pub const OSC3: Color = Color::rgb(31, 165, 138);
+    pub const ENV_AMP: Color = Color::rgb(75, 99, 214);
+    pub const ENV_FILTER: Color = Color::rgb(31, 165, 138);
+    pub const TEXT_MED: Color = Color::rgb(132, 139, 154);
 }
 
 /// Per-oscillator knob accent classes (defined in `knob::KNOB_CSS`).
-const ACCENT_FILTER: &str = "accent-purple";
+const ACCENT_FILTER: &str = "accent-indigo";
 const ACCENT_DEFAULT: &str = "accent-indigo";
+const ACCENT_TEAL: &str = "accent-teal";
 /// Per-effect knob accents, reusing the same `knob::KNOB_CSS` classes.
 const ACCENT_FX_DIST: &str = "accent-rose";
-const ACCENT_FX_FLANGER: &str = "accent-cyan";
-const ACCENT_FX_CHORUS: &str = "accent-emerald";
+const ACCENT_FX_FLANGER: &str = "accent-teal";
+const ACCENT_FX_CHORUS: &str = "accent-teal";
 const ACCENT_FX_DELAY: &str = "accent-indigo";
-const ACCENT_FX_REVERB: &str = "accent-purple";
+const ACCENT_FX_REVERB: &str = "accent-indigo";
 
 #[derive(Lens)]
 struct Data {
@@ -253,9 +259,9 @@ fn glass_oscillator(
 
 fn oscillator_panel(cx: &mut Context) {
     HStack::new(cx, |cx| {
-        glass_oscillator(cx, "Oscillator 1", Color::rgb(106, 74, 211), |p| &p.osc1);
-        glass_oscillator(cx, "Oscillator 2", Color::rgb(194, 75, 101), |p| &p.osc2);
-        glass_oscillator(cx, "Oscillator 3", Color::rgb(118, 71, 202), |p| &p.osc3);
+        glass_oscillator(cx, "Oscillator 1", ColorPalette::OSC1, |p| &p.osc1);
+        glass_oscillator(cx, "Oscillator 2", ColorPalette::OSC2, |p| &p.osc2);
+        glass_oscillator(cx, "Oscillator 3", ColorPalette::OSC3, |p| &p.osc3);
     })
     .gap(Pixels(10.0))
     .height(Pixels(262.0));
@@ -310,7 +316,7 @@ fn filter_panel(cx: &mut Context) {
         HStack::new(cx, |cx| {
             knob_cell(cx, "Cutoff", ACCENT_FILTER, |p| &p.filter.cutoff);
             knob_cell(cx, "Resonance", ACCENT_FILTER, |p| &p.filter.resonance);
-            knob_cell(cx, "Drive", ACCENT_FILTER, |p| &p.filter.drive);
+            knob_cell(cx, "Drive", ACCENT_FX_DIST, |p| &p.filter.drive);
         })
         .alignment(Alignment::Center)
         .gap(Pixels(32.0));
@@ -320,7 +326,7 @@ fn filter_panel(cx: &mut Context) {
 
 fn envelope_panel(cx: &mut Context) {
     VStack::new(cx, |cx| {
-        card_header(cx, "Envelope", |_| {});
+        card_header(cx, "Envelopes", |_| {});
         TabSwitcher::build(
             cx,
             vec![
@@ -345,7 +351,7 @@ fn envelope_panel(cx: &mut Context) {
                             e.release.value(),
                         )
                     }),
-                    |cx, inputs| {
+                    move |cx, inputs| {
                         let (a, d, s, r) = inputs.get(cx);
                         // Sustain has no fixed duration. Show a held note between decay and release.
                         let hold = (a + d + r) * 0.25;
@@ -362,13 +368,15 @@ fn envelope_panel(cx: &mut Context) {
                             };
                             0.94 - 0.88 * level
                         });
-                        Graph::show(cx, vec![curve], Color::rgb(198, 77, 104), 40.0);
+                        let env_color = if filter { ColorPalette::ENV_FILTER } else { ColorPalette::ENV_AMP };
+                        Graph::show(cx, vec![curve], env_color, 40.0);
                     },
                 );
                 HStack::new(cx, |cx| {
-                    envelope_knobs(cx, ACCENT_DEFAULT, env);
+                    let accent = if filter { ACCENT_TEAL } else { ACCENT_DEFAULT };
+                    envelope_knobs(cx, accent, env);
                     if filter {
-                        knob_cell(cx, "Amount", ACCENT_FILTER, |p| &p.filter.env_amount);
+                        knob_cell(cx, "Amount", ACCENT_TEAL, |p| &p.filter.env_amount);
                     }
                 })
                 .alignment(Alignment::Center)
@@ -576,32 +584,40 @@ pub(crate) fn create(
 
             super::tab_switcher::TabSwitcherData::new(main_tabs).build(cx);
             HStack::new(cx, move |cx| {
-                Label::new(cx, "ToneMorph").class("app-title");
-                Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
-                TabSwitcher::bar(cx);
-                Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
-                VStack::new(cx, move |cx| {
-                    Label::new(cx, "OUTPUT").class("meter-caption");
-                    VStack::new(cx, |cx| {
-                        Meter::new(cx, meter.clone())
-                            .width(Pixels(100.0))
-                            .height(Pixels(8.0));
-                    })
-                    .width(Pixels(100.0))
-                    .height(Pixels(8.0))
-                    .background_color(Color::rgb(77, 65, 104))
-                    .corner_radius(Pixels(4.0));
+                HStack::new(cx, |cx| {
+                    Label::new(cx, "TONE").class("app-title");
+                    Label::new(cx, "MORPH").class("app-title").class("app-title-accent");
                 })
-                .class("meter-stack");
+                .width(Auto)
+                .min_width(Pixels(0.0))
+                .gap(Pixels(0.0));
 
-                settings::settings_button(cx);
+                TabSwitcher::bar(cx);
+
+                Element::new(cx).width(Stretch(1.0)).min_width(Pixels(0.0));
+
+                HStack::new(cx, move |cx| {
+                    HStack::new(cx, move |cx| {
+                        Label::new(cx, "OUTPUT").class("meter-label");
+                        VStack::new(cx, |cx| {
+                            Meter::new(cx, meter.clone())
+                                .width(Pixels(160.0))
+                                .height(Pixels(7.0));
+                        })
+                        .class("meter-track");
+                    })
+                    .class("meter-block");
+                    settings::settings_button(cx);
+                })
+                .class("header-right");
             })
             .class("header")
-            .height(Pixels(54.0))
+            .height(Pixels(52.0))
             .padding_left(Pixels(18.0))
             .padding_right(Pixels(18.0))
+            .padding_top(Pixels(10.0))
             .alignment(Alignment::Center)
-            .gap(Pixels(10.0))
+            .gap(Pixels(16.0))
             .min_width(Pixels(0.0));
 
             TabSwitcher::content(cx, move |cx, tab_id, _| {
@@ -637,24 +653,22 @@ pub(crate) fn create(
                 .padding(Pixels(10.0));
             });
 
-            VStack::new(cx, |cx| {
-                HStack::new(cx, |cx| {
-                    Label::new(cx, "PLAY THE PATCH").class("audition-heading");
-                    Element::new(cx).width(Stretch(1.0));
-                    Label::new(cx, "C4 – C6  ·  Click and hold, or drag to play")
-                        .class("audition-hint");
-                })
-                .height(Pixels(18.0))
-                .alignment(Alignment::Center);
-                super::keyboard::Keyboard::new(cx, audition_note.clone()).height(Stretch(1.0));
+            HStack::new(cx, |cx| {
+                Label::new(cx, "AUDITION").class("audition-heading");
+                super::keyboard::Keyboard::new(cx, audition_note.clone())
+                    .height(Pixels(44.0))
+                    .width(Stretch(1.0));
+                Label::new(cx, "C4–C6  click/drag").class("audition-hint");
             })
             .class("audition-panel")
-            .height(Pixels(100.0))
-            .padding(Pixels(12.0))
-            .padding_left(Pixels(20.0))
-            .padding_right(Pixels(20.0))
-            .padding_bottom(Pixels(16.0))
-            .gap(Pixels(10.0));
+            .height(Pixels(64.0))
+            .padding_left(Pixels(14.0))
+            .padding_right(Pixels(14.0))
+            .padding_top(Pixels(10.0))
+            .padding_bottom(Pixels(10.0))
+            .gap(Pixels(12.0))
+            .alignment(Alignment::Center)
+            .min_width(Pixels(0.0));
 
             settings::settings_overlay(cx);
         })

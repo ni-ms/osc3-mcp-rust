@@ -91,36 +91,41 @@ impl Keyboard {
         paint.set_anti_alias(true);
         paint.set_alpha_f(opacity);
         for (i, n) in WHITE.iter().enumerate() {
-            paint.set_color(if *n == note {
-                vg::Color::from_rgb(129, 140, 248)
+            let active = *n == note;
+            paint.set_style(vg::PaintStyle::Fill);
+            paint.set_color(if active {
+                vg::Color::from_rgb(213, 221, 246)
             } else {
-                vg::Color::from_rgb(246, 244, 255)
+                vg::Color::from_rgb(250, 250, 252)
             });
             let x = b.x + i as f32 * w;
-            canvas.draw_round_rect(
-                vg::Rect::new(x + 1.0, b.y, x + w - 1.0, b.y + b.h),
-                3.0,
-                3.0,
-                &paint,
-            );
+            let rect = vg::Rect::new(x + 1.0, b.y, x + w - 1.0, b.y + b.h);
+            canvas.draw_round_rect(rect, 3.0, 3.0, &paint);
+            paint.set_style(vg::PaintStyle::Stroke);
+            paint.set_stroke_width(1.0);
+            paint.set_color(if active {
+                vg::Color::from_rgb(154, 170, 227)
+            } else {
+                vg::Color::from_rgb(201, 206, 218)
+            });
+            canvas.draw_round_rect(rect, 3.0, 3.0, &paint);
             if *n % 12 == 0 {
-                paint.set_color(vg::Color::from_rgb(95, 85, 123));
+                paint.set_style(vg::PaintStyle::Fill);
+                paint.set_color(vg::Color::from_rgb(150, 156, 174));
                 canvas.draw_circle((x + w * 0.5, b.y + b.h - 10.0), 2.0, &paint);
             }
         }
         for (i, n) in BLACK {
-            paint.set_color(if n == note {
-                vg::Color::from_rgb(99, 102, 241)
+            let active = n == note;
+            paint.set_style(vg::PaintStyle::Fill);
+            paint.set_color(if active {
+                vg::Color::from_rgb(92, 110, 170)
             } else {
-                vg::Color::from_rgb(45, 36, 77)
+                vg::Color::from_rgb(62, 68, 86)
             });
             let x = b.x + (i + 1) as f32 * w;
-            canvas.draw_round_rect(
-                vg::Rect::new(x - w * 0.30, b.y, x + w * 0.30, b.y + b.h * 0.62),
-                3.0,
-                3.0,
-                &paint,
-            );
+            let rect = vg::Rect::new(x - w * 0.30, b.y, x + w * 0.30, b.y + b.h * 0.62);
+            canvas.draw_round_rect(rect, 3.0, 3.0, &paint);
         }
     }
 }

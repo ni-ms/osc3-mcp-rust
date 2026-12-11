@@ -9,9 +9,9 @@ fn meter_paints_peak_zones_and_leaves_empty_or_collapsed_tracks_clear() {
         (0., 10., 1., vg::Color::TRANSPARENT),
         (100., 0., 1., vg::Color::TRANSPARENT),
         (100., 10., 0., vg::Color::TRANSPARENT),
-        (100., 10., 0.1, vg::Color::from_rgb(34, 197, 94)),
-        (100., 10., 0.5, vg::Color::from_rgb(251, 191, 36)),
-        (100., 10., 1., vg::Color::from_rgb(244, 63, 94)),
+        (100., 10., 0.1, vg::Color::from_rgb(70, 184, 158)),
+        (100., 10., 0.5, vg::Color::from_rgb(240, 200, 106)),
+        (100., 10., 1., vg::Color::from_rgb(238, 154, 138)),
     ] {
         let mut surface = vg::surfaces::raster_n32_premul((100, 10)).unwrap();
         meter.peak.store(peak);

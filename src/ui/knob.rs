@@ -19,17 +19,18 @@ pub const KNOB_CSS: &str = r#"
     .param-knob {
         width: 44px;
         height: 44px;
-        background-color: #2A2A33;  /* track arc */
-        color: #818CF8;             /* default accent (indigo) */
+        background-color: #E1E4EC;  /* track arc */
+        color: #4B63D6;             /* default accent (indigo) */
         cursor: hand;
     }
 
     /* Per-section accent tints, applied by the editor. */
-    .param-knob.accent-indigo  { color: #818CF8; }
-    .param-knob.accent-cyan    { color: #38BDF8; }
-    .param-knob.accent-emerald { color: #22C55E; }
-    .param-knob.accent-rose    { color: #F43F5E; }
-    .param-knob.accent-purple  { color: #A855F7; }
+    .param-knob.accent-indigo  { color: #4B63D6; }
+    .param-knob.accent-cyan    { color: #1FA58A; }
+    .param-knob.accent-emerald { color: #1FA58A; }
+    .param-knob.accent-rose    { color: #D46A5A; }
+    .param-knob.accent-purple  { color: #4B63D6; }
+    .param-knob.accent-teal    { color: #1FA58A; }
 "#;
 
 /// Arc geometry, in Skia degrees (0° = 3 o'clock, positive = clockwise). A 270°
@@ -256,7 +257,7 @@ fn paint_knob(canvas: &Canvas, paint: &KnobPaint, colors: &KnobColors) {
         let mut body = vg::Paint::default();
         body.set_anti_alias(true);
         body.set_style(vg::PaintStyle::Fill);
-        body.set_color(vg::Color::from_argb(255, 26, 26, 32));
+        body.set_color(vg::Color::from_argb(255, 248, 249, 252));
         body.set_alpha_f(opacity);
         canvas.draw_circle((cx0, cy0), body_radius, &body);
 

@@ -15,6 +15,7 @@ impl Graph {
         });
         Self { paths, area }
             .build(cx, |_| {})
+            .class("plot")
             .color(accent)
             .height(Pixels(height));
     }

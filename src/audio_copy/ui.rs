@@ -33,131 +33,125 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         height: 1s;
         min-width: 0px;
         min-height: 0px;
-        padding: 10px;
-        gap: 8px;
-        background-color: #eeeafa;
+        padding: 12px 14px;
+        gap: 10px;
+        background-color: #FFFFFF;
+        border: 1px solid #D9DCE6;
+        corner-radius: 8px;
+        box-shadow: 0 1px 2px rgba(20, 24, 40, 0.04);
     }
     .ac-header { width: 1s; height: 28px; gap: 8px; alignment: center; min-width: 0px; }
     .ac-title {
-        color: #261d40;
+        color: #1F2433;
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 800;
         width: 1s;
         min-width: 0px;
         alignment: left;
+        text-transform: uppercase;
     }
     .ac-btn, .ac-btn-primary, .ac-btn-record {
-        height: 26px;
-        corner-radius: 4px;
-        font-size: 11px;
+        height: 28px;
+        corner-radius: 5px;
+        font-size: 10px;
+        font-weight: 700;
         padding-left: 10px;
         padding-right: 10px;
         alignment: center;
     }
     .ac-btn {
-        background-color: #e1dcf4;
-        border: 1px solid #b6accf;
-        color: #362953;
+        background-color: #F7F8FB;
+        border: 1px solid #D6DAE5;
+        color: #4A5264;
     }
-    .ac-btn:hover { border-color: #6241b8; }
+    .ac-btn:hover { border-color: #4B63D6; color: #4B63D6; }
     .ac-btn-primary {
-        background-color: #6241b8;
+        background-color: #4B63D6;
         color: #ffffff;
+        border: 1px solid #4B63D6;
     }
-    .ac-btn-primary:hover { background-color: #5232a4; }
+    .ac-btn-primary:hover { background-color: #3F56C4; }
     .ac-btn-record {
-        background-color: #fde8e8;
-        border: 1px solid #d8a5a5;
-        color: #8a1f1f;
+        background-color: #FBECEE;
+        border: 1px solid #F0D0D4;
+        color: #B84A58;
     }
-    .ac-btn-record:hover { border-color: #c03030; }
+    .ac-btn-record:hover { border-color: #D95C6A; }
     .ac-toolbar { width: 1s; min-width: 0px; height: 30px; gap: 8px; alignment: center; }
     .ac-toolbar-group { height: 30px; gap: 6px; alignment: center; min-width: 0px; }
-    .ac-caption { color: #594f6d; font-size: 10px; font-weight: 700; }
-    .ac-info { color: #514664; font-size: 10px; min-width: 0px; }
-    .ac-status { width: 1s; color: #534083; font-size: 10px; min-height: 14px; alignment: left; }
-    .ac-error { width: 1s; color: #8a1f1f; font-size: 10px; min-height: 0px; alignment: left; }
+    .ac-caption { color: #6A7184; font-size: 10px; font-weight: 700; }
+    .ac-info { color: #5F677A; font-size: 10px; min-width: 0px; }
+    .ac-status { width: 1s; color: #5F677A; font-size: 10px; min-height: 14px; alignment: left; }
+    .ac-error { width: 1s; color: #B84A58; font-size: 10px; min-height: 0px; alignment: left; }
     .ac-wave-card {
         width: 1s;
         height: 1s;
         min-width: 0px;
         min-height: 120px;
-        background-color: #faf8ff;
-        border: 1px solid #b6accf;
+        background-color: #F6F7FB;
+        border: 1px solid #DEE2EC;
         corner-radius: 6px;
-        padding: 8px;
+        padding: 10px;
         gap: 6px;
     }
     .ac-wave-meta { width: 1s; height: 16px; gap: 10px; alignment: center; min-width: 0px; }
-    .ac-wave-meta label { color: #514664; font-size: 10px; }
+    .ac-wave-meta label { color: #5F677A; font-size: 10px; }
     .ac-wave-view {
         width: 1s;
         height: 1s;
         min-width: 0px;
         min-height: 72px;
-        background-color: #f2effb;
+        background-color: #F6F7FB;
         corner-radius: 4px;
     }
-    .ac-empty { color: #6a5f86; font-size: 11px; }
+    .ac-empty { color: #848B9A; font-size: 11px; }
     .ac-bottom { width: 1s; min-width: 0px; height: 30px; gap: 8px; alignment: center; }
     .ac-engine {
         height: 26px;
-        background-color: #e1dcf4;
-        border: 1px solid #b6accf;
+        background-color: #F7F8FB;
+        border: 1px solid #D6DAE5;
         corner-radius: 4px;
-        color: #514664;
+        color: #5F677A;
         font-size: 10px;
         padding-left: 10px;
         padding-right: 10px;
         alignment: center;
     }
-    .ac-engine.selected { background-color: #6241b8; color: #ffffff; }
+    .ac-engine.selected { background-color: #E9EDFA; color: #4B63D6; border-color: #C9D3F2; }
     .ac-source {
         height: 26px;
-        background-color: #e1dcf4;
-        border: 1px solid #b6accf;
-        corner-radius: 4px;
-        color: #514664;
+        background-color: #F7F8FB;
+        border: 1px solid #D6DAE5;
+        corner-radius: 5px;
+        color: #5F677A;
         font-size: 10px;
         padding-left: 8px;
         padding-right: 8px;
         alignment: center;
         min-width: 0px;
     }
-    .ac-source:hover { border-color: #6241b8; }
+    .ac-source:hover { border-color: #4B63D6; }
     .ac-source-menu {
-        background-color: #faf8ff;
-        border: 1px solid #b6accf;
-        corner-radius: 4px;
+        background-color: #FFFFFF;
+        border: 1px solid #D6DAE5;
+        corner-radius: 6px;
         padding: 4px;
         gap: 2px;
+        box-shadow: 0 4px 12px rgba(20,24,40,.08);
     }
     .ac-source-item {
         height: 24px;
         font-size: 10px;
-        color: #362953;
+        color: #3F4658;
         padding-left: 8px;
         padding-right: 8px;
         alignment: left;
         corner-radius: 3px;
     }
-    .ac-source-item:hover { background-color: #e1dcf4; }
-    .ac-list {
-        width: 1s;
-        max-height: 140px;
-        min-width: 0px;
-        min-height: 0px;
-        gap: 2px;
-    }
-    .ac-stemrow {
-        width: 1s;
-        gap: 8px;
-        height: 28px;
-        alignment: center;
-        padding-left: 4px;
-        padding-right: 4px;
-    }
-    .ac-stemlabel { color: #261d40; font-size: 11px; width: 1s; min-width: 0px; }
+    .ac-source-item:hover { background-color: #E9EDFA; color: #4B63D6; }
+    .ac-list { width: 1s; max-height: 140px; min-width: 0px; min-height: 0px; gap: 2px; }
+    .ac-stemrow { width: 1s; gap: 8px; height: 28px; alignment: center; padding-left: 4px; padding-right: 4px; }
+    .ac-stemlabel { color: #1F2433; font-size: 11px; width: 1s; min-width: 0px; }
     .ac-smallbtn, .ac-smallbtn-primary {
         height: 22px;
         corner-radius: 4px;
@@ -167,16 +161,13 @@ pub const AUDIO_COPY_STYLES: &str = r#"
         alignment: center;
     }
     .ac-smallbtn {
-        background-color: #e1dcf4;
-        border: 1px solid #b6accf;
-        color: #362953;
+        background-color: #F7F8FB;
+        border: 1px solid #D6DAE5;
+        color: #4A5264;
     }
-    .ac-smallbtn:hover { border-color: #6241b8; }
-    .ac-smallbtn-primary {
-        background-color: #6241b8;
-        color: #ffffff;
-    }
-    .ac-smallbtn-primary:hover { background-color: #5232a4; }
+    .ac-smallbtn:hover { border-color: #4B63D6; color: #4B63D6; }
+    .ac-smallbtn-primary { background-color: #4B63D6; color: #ffffff; }
+    .ac-smallbtn-primary:hover { background-color: #3F56C4; }
 "#;
 
 pub enum AudioCopyEvent {
@@ -939,7 +930,7 @@ impl View for WaveformView {
         // background
         let mut bg = vg::Paint::default();
         bg.set_style(vg::PaintStyle::Fill);
-        bg.set_color(vg::Color::from_argb(255, 242, 239, 251));
+        bg.set_color(vg::Color::from_argb(255, 246, 247, 251));
         canvas.draw_round_rect(
             vg::Rect::new(bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h),
             4.0,
@@ -950,7 +941,7 @@ impl View for WaveformView {
         if peaks.is_empty() || total == 0 {
             // empty hint
             let mut paint = vg::Paint::default();
-            paint.set_color(vg::Color::from_argb(255, 106, 95, 134));
+            paint.set_color(vg::Color::from_argb(255, 140, 150, 175));
             paint.set_anti_alias(true);
             let mut font = vg::Font::default();
             font.set_size(12.0);
@@ -964,7 +955,7 @@ impl View for WaveformView {
         // dimmed full waveform
         let mut dim = vg::Paint::default();
         dim.set_style(vg::PaintStyle::Fill);
-        dim.set_color(vg::Color::from_argb(90, 98, 65, 184));
+        dim.set_color(vg::Color::from_argb(70, 75, 99, 214));
         dim.set_anti_alias(true);
         draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, amp, &dim);
 
@@ -973,7 +964,7 @@ impl View for WaveformView {
         let end_x = Self::sample_to_x(bounds.x, bounds.w, trim.end.min(total), total);
         let mut shade = vg::Paint::default();
         shade.set_style(vg::PaintStyle::Fill);
-        shade.set_color(vg::Color::from_argb(70, 40, 30, 60));
+        shade.set_color(vg::Color::from_argb(30, 31, 36, 51));
         if start_x > bounds.x {
             canvas.draw_rect(vg::Rect::new(bounds.x, bounds.y, start_x, bounds.y + bounds.h), &shade);
         }
@@ -984,7 +975,7 @@ impl View for WaveformView {
         // selected waveform (accent)
         let mut sel = vg::Paint::default();
         sel.set_style(vg::PaintStyle::Fill);
-        sel.set_color(vg::Color::from_argb(210, 98, 65, 184));
+        sel.set_color(vg::Color::from_argb(220, 75, 99, 214));
         sel.set_anti_alias(true);
         canvas.save();
         canvas.clip_rect(vg::Rect::new(start_x, bounds.y, end_x, bounds.y + bounds.h), None, None);
@@ -995,13 +986,13 @@ impl View for WaveformView {
         let mut handle_paint = vg::Paint::default();
         handle_paint.set_style(vg::PaintStyle::Stroke);
         handle_paint.set_stroke_width(2.0);
-        handle_paint.set_color(vg::Color::from_argb(255, 62, 36, 110));
+        handle_paint.set_color(vg::Color::from_argb(255, 75, 99, 214));
         handle_paint.set_anti_alias(true);
         for hx in [start_x, end_x] {
             canvas.draw_line((hx, bounds.y), (hx, bounds.y + bounds.h), &handle_paint);
             let mut grip = vg::Paint::default();
             grip.set_style(vg::PaintStyle::Fill);
-            grip.set_color(vg::Color::from_argb(255, 98, 65, 184));
+            grip.set_color(vg::Color::from_argb(255, 75, 99, 214));
             grip.set_anti_alias(true);
             canvas.draw_round_rect(vg::Rect::new(hx - 4.0, bounds.y + 4.0, hx + 4.0, bounds.y + 18.0), 2.0, 2.0, &grip);
             canvas.draw_round_rect(vg::Rect::new(hx - 4.0, bounds.y + bounds.h - 18.0, hx + 4.0, bounds.y + bounds.h - 4.0), 2.0, 2.0, &grip);
@@ -1014,7 +1005,7 @@ impl View for WaveformView {
             let mut ph_paint = vg::Paint::default();
             ph_paint.set_style(vg::PaintStyle::Stroke);
             ph_paint.set_stroke_width(1.5);
-            ph_paint.set_color(vg::Color::from_argb(230, 220, 70, 70));
+            ph_paint.set_color(vg::Color::from_argb(230, 217, 92, 106));
             ph_paint.set_anti_alias(true);
             canvas.draw_line((ph_x, bounds.y), (ph_x, bounds.y + bounds.h), &ph_paint);
         }
@@ -1074,11 +1065,11 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 Element::new(cx)
                     .height(Stretch(1.0))
                     .width(AudioCopyState::capture_peak.map(|p| Percentage(p.clamp(0.0, 1.0) * 100.0)))
-                    .background_color(Color::rgb(98, 65, 184));
+                    .background_color(Color::rgb(75, 99, 214));
             })
             .width(Pixels(72.0))
             .height(Pixels(8.0))
-            .background_color(Color::rgb(77, 65, 104))
+            .background_color(Color::rgb(225, 228, 236))
             .corner_radius(Pixels(4.0));
 
             Label::new(cx, "Source").class("ac-caption");
@@ -1089,11 +1080,11 @@ pub fn audio_copy_panel(cx: &mut Context) {
                         HStack::new(cx, |cx| {
                             Label::new(cx, AudioCopyState::capture_source_label)
                                 .font_size(10.0)
-                                .color(Color::rgb(54, 41, 83))
+                                .color(Color::rgb(63, 70, 88))
                                 .text_wrap(false)
                                 .width(Stretch(1.0))
                                 .min_width(Pixels(0.0));
-                            Label::new(cx, "▼").font_size(8.0).color(Color::rgb(81, 70, 100));
+                            Label::new(cx, "▼").font_size(8.0).color(Color::rgb(132, 139, 154));
                         })
                         .gap(Pixels(4.0))
                         .alignment(Alignment::Center)
@@ -1114,7 +1105,7 @@ pub fn audio_copy_panel(cx: &mut Context) {
                             Button::new(cx, move |cx| {
                                 Label::new(cx, &label)
                                     .font_size(10.0)
-                                    .color(Color::rgb(54, 41, 83))
+                                    .color(Color::rgb(63, 70, 88))
                             })
                             .class("ac-source-item")
                             .width(Stretch(1.0))

@@ -51,12 +51,11 @@ impl PeakMeter {
 /// stylesheet only governs sizing/rounding here.
 pub const METER_CSS: &str = r#"
     .level-meter {
-        width: 120px;
-        height: 8px;
-        corner-radius: 4px;
-        background-color: #0E0E12;
-        border-width: 1px;
-        border-color: #2D2D34;
+        width: 160px;
+        height: 7px;
+        corner-radius: 2px;
+        background-color: #E1E4EC;
+        border-width: 0px;
     }
 "#;
 
@@ -120,11 +119,11 @@ impl Meter {
         }
 
         let color = if db >= -3.0 {
-            vg::Color::from_argb(255, 244, 63, 94) // rose/red
+            vg::Color::from_argb(255, 238, 154, 138) // soft red
         } else if db >= -12.0 {
-            vg::Color::from_argb(255, 251, 191, 36) // amber
+            vg::Color::from_argb(255, 240, 200, 106) // amber
         } else {
-            vg::Color::from_argb(255, 34, 197, 94) // emerald
+            vg::Color::from_argb(255, 70, 184, 158) // teal-green
         };
 
         let rect = vg::Rect::new(

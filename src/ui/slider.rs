@@ -43,23 +43,33 @@ impl ParamSlider {
 impl View for ParamSlider {
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
         let b = cx.bounds();
-        let r = b.h * 0.28;
         let y = b.y + b.h * 0.5;
-        let left = b.x + r;
-        let right = (b.x + b.w - r).max(left);
+        let pad = 6.0;
+        let left = b.x + pad;
+        let right = (b.x + b.w - pad).max(left);
         let x = left + (right - left) * self.parameter.modulated_normalized_value();
         let mut p = vg::Paint::default();
         p.set_anti_alias(true);
-        p.set_stroke_cap(vg::PaintCap::Round);
-        p.set_stroke_width(b.h * 0.2);
-        p.set_color(vg::Color::from_rgb(181, 179, 213));
+        p.set_stroke_cap(vg::PaintCap::Butt);
+        p.set_stroke_width(4.0);
+        p.set_color(vg::Color::from_rgb(222, 226, 236));
         canvas.draw_line((left, y), (right, y), &p);
         let accent = cx.font_color();
         p.set_color(vg::Color::from_rgb(accent.r(), accent.g(), accent.b()));
-        canvas.draw_line((left, y), (x, y), &p);
-        canvas.draw_circle((x, y), r, &p);
-        p.set_color(vg::Color::WHITE);
-        canvas.draw_circle((x, y), r * 0.76, &p);
+        if x > left {
+            canvas.draw_line((left, y), (x, y), &p);
+        }
+        // rectangular thumb
+        let tw = 10.0;
+        let th = 14.0;
+        let rect = vg::Rect::new(x - tw * 0.5, y - th * 0.5, x + tw * 0.5, y + th * 0.5);
+        p.set_style(vg::PaintStyle::Fill);
+        p.set_color(vg::Color::from_rgb(255, 255, 255));
+        canvas.draw_round_rect(rect, 2.0, 2.0, &p);
+        p.set_style(vg::PaintStyle::Stroke);
+        p.set_stroke_width(1.0);
+        p.set_color(vg::Color::from_rgb(170, 178, 200));
+        canvas.draw_round_rect(rect, 2.0, 2.0, &p);
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {

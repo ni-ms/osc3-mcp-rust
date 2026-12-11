@@ -1,147 +1,255 @@
+/* Paper Instrument theme */
 .root {
     min-width: 0px;
     min-height: 0px;
-    background-color: #cdc9f2;
-    background-image: linear-gradient(125deg, #d5cef6 0%, #c0c9fa 24%, #eed3ee 43%, #b9def6 67%, #cdc3f2 85%, #dfdcfa 100%);
+    background-color: #F2F3F7;
 }
-.header { min-width: 0px; }
-.glass-card {
-    background-color: rgba(245, 244, 255, 0.48);
-    background-image: linear-gradient(150deg, rgba(255,255,255,0.48), rgba(220,216,255,0.22));
-    border: 1px solid rgba(255,255,255,0.92);
-    corner-radius: 15px;
-    padding: 12px;
-    gap: 5px;
+.header {
+    min-width: 0px;
+    gap: 12px;
+    border-width: 0px 0px 1px 0px;
+    border-color: #D9DCE6;
+    padding-bottom: 10px;
 }
-.glass-card label { color: #25204e; font-size: 12px; }
-.glass-card .glass-title { color: #20144c; font-size: 17px; font-weight: 700; }
-.glass-card button.dropdown-trigger, .glass-card button.tab {
-    background-color: #eae6fc;
-    border: 1px solid #ffffff;
-    corner-radius: 6px;
-}
-.glass-card button.tab.active { background-color: #d0c4fa; }
-.glass-card .tabbar { background-color: transparent; border-width: 0px; }
-.glass-card .dropdown-list { background-color: #efedfc; }
-.glass-card .dropdown-option:hover { background-color: #d4cafa; }
-
 .app-title {
-    color: #241747;
-    font-size: 25px;
+    color: #1C2233;
+    font-size: 21px;
     font-weight: 800;
     width: auto;
     min-width: 0px;
     text-wrap: nowrap;
 }
+.app-title-accent { color: #4B63D6; }
+
 .header .tabbar {
-    width: 472px;
-    min-width: 472px;
-    background-color: rgba(250,248,255,0.72);
-    border: 1px solid rgba(255,255,255,0.95);
-    corner-radius: 16px;
-    padding: 4px;
+    width: auto;
+    min-width: 0px;
+    background-color: transparent;
+    border-width: 0px;
+    corner-radius: 0px;
+    padding: 0px;
     alignment: center;
 }
-.header .tabbar-inner { gap: 4px; width: 1s; }
+.header .tabbar-inner { gap: 2px; width: auto; }
 .header button.tab {
-    color: #332653;
-    corner-radius: 12px;
-    padding-left: 8px;
-    padding-right: 8px;
+    color: #6A7184;
+    background-color: transparent;
+    border: 1px solid transparent;
+    corner-radius: 7px;
+    padding-left: 14px;
+    padding-right: 14px;
+    height: 32px;
+    font-size: 12px;
+    font-weight: 600;
     text-wrap: nowrap;
 }
 .header button.tab.active {
-    background-color: #6945be;
-    color: white;
-    box-shadow: 0 1px 4px rgba(57, 33, 112, 0.28);
+    background-color: #FFFFFF;
+    color: #4B63D6;
+    border-color: #D4D9E8;
+    box-shadow: 0 1px 2px rgba(20, 24, 40, 0.05);
 }
-.header button.tab:hover { background-color: #ddd3f5; color: #241747; }
-.meter-stack { width: auto; alignment: center; gap: 3px; }
-.meter-caption, .audition-hint { color: #554768; font-size: 10px; }
-.audition-panel { background-color: rgba(245,244,255,0.56); border: 1px solid white; corner-radius: 12px; }
-.audition-heading { color: #35264d; font-weight: 700; font-size: 11px; }
-.knob-stack { alignment: center; width: 72px; gap: 2px; }
-.glass-card .knob-label, .glass-card .knob-value { color: #40334f; font-size: 10px; text-align: center; width: 72px; }
-.knob-label { font-weight: 700; }
-.card-header { height: 28px; gap: 8px; alignment: center; }
-dropdown.synth-dropdown popup { height: auto; z-index: 100; background-color: #f2edfc; border: 1px solid white; corner-radius: 6px; }
-.dropdown-list { padding: 4px; gap: 2px; background-color: #f2edfc; corner-radius: 6px; }
-button.dropdown-option { background-color: transparent; border-width: 0px; alignment: center; }
-button.dropdown-option label { color: #332653; }
-button.dropdown-option:hover { background-color: #d7cdf3; }
-.chat-root, .ac-root, .settings-card { border: 1px solid white; corner-radius: 14px; }
-.chat-root, .ac-root { background-color: rgba(248,245,255,0.64); }
+.header button.tab:hover { background-color: #EAECF3; color: #1F2433; }
 
-.glass-card .axis-label { font-size: 10px; color: #56476f; }
+.header-right { gap: 16px; alignment: center; width: auto; }
+.meter-block { width: auto; alignment: center; gap: 10px; height: 32px; }
+.meter-label {
+    color: #6A7184;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+.meter-db {
+    color: #5F677A;
+    font-size: 10px;
+    font-family: "SF Mono", "Menlo", Consolas, monospace;
+    width: 52px;
+    text-align: right;
+}
+.meter-track {
+    width: 160px;
+    height: 7px;
+    background-color: #E1E4EC;
+    corner-radius: 2px;
+}
+.audition-hint { color: #6A7184; font-size: 10px; }
+.gear-btn {
+    width: 28px;
+    height: 28px;
+    background-color: #FFFFFF;
+    border: 1px solid #D6DAE5;
+    corner-radius: 6px;
+    color: #6A7184;
+    font-size: 14px;
+    alignment: center;
+}
+.gear-btn:hover { border-color: #4B63D6; color: #4B63D6; }
 
-.fx-card { min-height: 168px; }
-.fx-knobs { alignment: center; gap: 16px; }
+.glass-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D9DCE6;
+    corner-radius: 8px;
+    padding: 12px 14px;
+    gap: 6px;
+    box-shadow: 0 1px 2px rgba(20, 24, 40, 0.04);
+    min-width: 0px;
+}
+.glass-card label { color: #5A6274; font-size: 11px; }
+.glass-card .glass-title {
+    color: #1F2433;
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+}
+.card-header { height: 28px; gap: 8px; alignment: center; min-width: 0px; }
+
+/* dropdowns */
+.glass-card button.dropdown-trigger, .settings-card button.dropdown-trigger, .browser-root button.dropdown-trigger {
+    background-color: #F7F8FB;
+    border: 1px solid #D6DAE5;
+    corner-radius: 5px;
+    color: #3F4658;
+}
+.glass-card button.dropdown-trigger:hover { border-color: #4B63D6; }
+dropdown.synth-dropdown popup {
+    height: auto;
+    z-index: 100;
+    background-color: #FFFFFF;
+    border: 1px solid #D6DAE5;
+    corner-radius: 6px;
+    box-shadow: 0 4px 12px rgba(20, 24, 40, 0.08);
+}
+.dropdown-list { padding: 4px; gap: 2px; background-color: #FFFFFF; corner-radius: 6px; }
+button.dropdown-option { background-color: transparent; border-width: 0px; alignment: center; corner-radius: 4px; }
+button.dropdown-option label { color: #3F4658; font-size: 10px; }
+button.dropdown-option:hover { background-color: #E9EDFA; }
+button.dropdown-option:hover label { color: #4B63D6; }
+
+.glass-card .axis-label { font-size: 9px; color: #848B9A; font-family: "SF Mono", "Menlo", Consolas, monospace; }
+
+/* inner tab switcher (Tone/Unison, Amp/Filter) */
+.glass-card .tabbar {
+    background-color: transparent;
+    border-width: 0px 0px 1px 0px;
+    border-color: #E1E4EC;
+    padding: 0px;
+    height: 28px;
+    min-width: 0px;
+}
+.glass-card .tabbar-inner { gap: 16px; width: auto; }
+.glass-card button.tab {
+    background-color: transparent;
+    border-width: 0px 0px 2px 0px;
+    border-color: transparent;
+    color: #848B9A;
+    corner-radius: 0px;
+    padding-left: 0px;
+    padding-right: 0px;
+    font-size: 10px;
+    font-weight: 700;
+    height: 28px;
+}
+.glass-card button.tab.active { color: #4B63D6; border-color: #4B63D6; background-color: transparent; }
+.glass-card button.tab:hover { color: #4B63D6; background-color: transparent; }
+.glass-card .tabcontent { min-width: 0px; min-height: 0px; gap: 7px; padding-top: 10px; }
+
+/* slider rows */
+.slider-row { min-width: 0px; gap: 8px; }
+.slider-row label { color: #5A6274; font-size: 11px; }
+.slider-row .param-slider { min-width: 0px; }
+
+/* plots */
+.plot {
+    background-color: #F6F7FB;
+    border: 1px solid #DEE2EC;
+    corner-radius: 6px;
+}
+
+/* knobs */
+.knob-stack { alignment: center; width: 72px; min-width: 72px; gap: 4px; }
+.glass-card .knob-label { color: #5A6274; font-size: 10px; font-weight: 600; text-align: center; width: 72px; }
+.glass-card .knob-value { color: #5F677A; font-size: 10px; text-align: center; width: 72px; font-family: "SF Mono", "Menlo", Consolas, monospace; }
+
+/* effect cards */
+.fx-card { min-height: 150px; }
+.fx-knobs { alignment: center; gap: 12px; }
 .glass-card label.fx-toggle {
-    width: 50px;
-    height: 20px;
-    corner-radius: 10px;
-    background-color: #d9d3ee;
-    border: 1px solid #ffffff;
-    color: #4a3d66;
+    width: 44px;
+    height: 22px;
+    corner-radius: 5px;
+    background-color: #F0F1F5;
+    border: 1px solid #D6DAE5;
+    color: #6A7184;
     font-size: 10px;
     font-weight: 700;
     text-align: center;
     alignment: center;
 }
-.glass-card label.fx-toggle.on { background-color: #6d4fc4; color: #ffffff; }
-.glass-card label.fx-toggle:hover { background-color: #c9bff0; }
-.glass-card label.fx-toggle.on:hover { background-color: #7d5fd4; }
+.glass-card label.fx-toggle.on { background-color: #E9EDFA; color: #4B63D6; border-color: #C9D3F2; }
+.glass-card label.fx-toggle:hover { border-color: #4B63D6; }
+
+/* audition keyboard */
+.audition-panel {
+    background-color: #FFFFFF;
+    border: 1px solid #D9DCE6;
+    corner-radius: 8px;
+    box-shadow: 0 1px 2px rgba(20, 24, 40, 0.04);
+}
+.audition-heading { color: #6A7184; font-weight: 700; font-size: 10px; text-transform: uppercase; }
 
 /* Preset browser */
-.browser-root { padding: 12px; min-width: 0px; min-height: 0px; }
+.browser-root { padding: 12px; min-width: 0px; min-height: 0px; gap: 10px; }
 .browser-search {
-    background-color: rgba(255,255,255,0.72);
-    border: 1px solid #ffffff;
-    corner-radius: 8px;
+    background-color: #F7F8FB;
+    border: 1px solid #D6DAE5;
+    corner-radius: 6px;
     padding-left: 10px;
     padding-right: 10px;
     height: 28px;
     min-width: 0px;
-    color: #25204e;
+    color: #1F2433;
     font-size: 11px;
 }
+.browser-search:focus-visible { border-color: #4B63D6; }
 .browser-btn {
-    background-color: #eae6fc;
-    border: 1px solid #ffffff;
-    corner-radius: 8px;
+    background-color: #F7F8FB;
+    border: 1px solid #D6DAE5;
+    corner-radius: 6px;
     padding-left: 10px;
     padding-right: 10px;
     height: 28px;
 }
-.browser-btn label { color: #332653; font-size: 11px; }
-.browser-btn:hover { background-color: #d4cafa; }
+.browser-btn label { color: #3F4658; font-size: 11px; font-weight: 600; }
+.browser-btn:hover { border-color: #4B63D6; }
+.browser-btn:hover label { color: #4B63D6; }
 .browser-list {
-    background-color: rgba(255,255,255,0.35);
-    border: 1px solid rgba(255,255,255,0.8);
-    corner-radius: 10px;
+    background-color: #F6F7FB;
+    border: 1px solid #DEE2EC;
+    corner-radius: 6px;
     min-height: 120px;
     min-width: 0px;
 }
 .browser-row-wrap {
-    background-color: rgba(250,248,255,0.55);
-    border: 1px solid rgba(255,255,255,0.7);
-    corner-radius: 8px;
+    background-color: #FFFFFF;
+    border: 1px solid #E5E7EF;
+    corner-radius: 6px;
     padding-left: 4px;
     padding-right: 8px;
     min-width: 0px;
 }
-.browser-row-wrap:hover { background-color: rgba(223,216,250,0.75); }
+.browser-row-wrap:hover { background-color: #F3F5FA; border-color: #C9D3F2; }
 .browser-row { background-color: transparent; border-width: 0px; height: 28px; min-width: 0px; }
-.browser-row label { color: #25204e; font-size: 11px; min-width: 0px; }
-.browser-name { font-weight: 700; color: #20144c; min-width: 0px; overflow: hidden; text-wrap: nowrap; }
-.browser-meta, .browser-tags, .browser-prov { color: #554768; font-size: 10px; }
+.browser-row label { color: #1F2433; font-size: 11px; min-width: 0px; }
+.browser-name { font-weight: 700; color: #1F2433; min-width: 0px; overflow: hidden; text-wrap: nowrap; }
+.browser-meta, .browser-tags, .browser-prov { color: #5F677A; font-size: 10px; }
 .browser-prov {
-    background-color: rgba(210, 202, 245, 0.8);
-    corner-radius: 6px;
+    background-color: #E9EDFA;
+    color: #4B63D6;
+    corner-radius: 5px;
     padding-left: 6px;
     padding-right: 6px;
 }
 .browser-fav-btn { background-color: transparent; border-width: 0px; }
-.browser-fav { color: #8a6a1f; font-size: 14px; }
-.browser-empty { color: #554768; font-size: 11px; padding: 10px; }
-.browser-status { color: #554768; font-size: 10px; min-height: 16px; min-width: 0px; }
+.browser-fav { color: #D4A03A; font-size: 14px; }
+.browser-empty { color: #6A7184; font-size: 11px; padding: 10px; }
+.browser-status { color: #5F677A; font-size: 10px; min-height: 16px; min-width: 0px; }
