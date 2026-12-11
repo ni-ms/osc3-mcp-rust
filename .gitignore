@@ -1,3 +1,7 @@
 /target
 .DS_Store
 ._*
+tools/gui-test/bin/
+
+# macOS AppleDouble files on non-APFS volumes
+docs/qa/

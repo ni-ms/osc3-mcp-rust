@@ -687,7 +687,9 @@ pub(crate) fn create(
                 .alignment(Alignment::Center)
                 .min_width(Pixels(0.0));
             })
-            .height(Auto)
+            // Explicit height: an Auto-height wrapper resolved to 0 and vizia
+            // then ignored clicks on the keyboard inside it.
+            .height(Pixels(70.0))
             .padding_left(Pixels(10.0))
             .padding_right(Pixels(10.0))
             .padding_bottom(Pixels(10.0));

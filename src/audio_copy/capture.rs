@@ -596,6 +596,62 @@ mod macos_tap {
         ) -> OSStatus;
         fn AudioDeviceStart(in_device: AudioDeviceID, in_proc_id: AudioDeviceIOProcID) -> OSStatus;
         fn AudioDeviceStop(in_device: AudioDeviceID, in_proc_id: AudioDeviceIOProcID) -> OSStatus;
+        fn AudioObjectGetPropertyData(
+            in_object_id: AudioObjectID,
+            in_address: *const AudioObjectPropertyAddress,
+            in_qualifier_data_size: UInt32,
+            in_qualifier_data: *const c_void,
+            io_data_size: *mut UInt32,
+            out_data: *mut c_void,
+        ) -> OSStatus;
+    }
+
+    #[repr(C)]
+    struct AudioObjectPropertyAddress {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct AudioStreamBasicDescription {
+        sample_rate: f64,
+        format_id: u32,
+        format_flags: u32,
+        bytes_per_packet: u32,
+        frames_per_packet: u32,
+        bytes_per_frame: u32,
+        channels_per_frame: u32,
+        bits_per_channel: u32,
+        reserved: u32,
+    }
+
+    const fn fourcc(code: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*code)
+    }
+    const SYSTEM_OBJECT: AudioObjectID = 1;
+    const SCOPE_GLOBAL: u32 = fourcc(b"glob");
+
+    /// Reads a fixed-size Core Audio property.
+    unsafe fn get_property<T>(object: AudioObjectID, selector: u32, out: &mut T) -> OSStatus {
+        let address = AudioObjectPropertyAddress { selector, scope: SCOPE_GLOBAL, element: 0 };
+        let mut size = std::mem::size_of::<T>() as UInt32;
+        AudioObjectGetPropertyData(object, &address, 0, ptr::null(), &mut size, out as *mut T as *mut c_void)
+    }
+
+    /// UID (a retained CFString) of the default output device, which the
+    /// aggregate device needs as its clock source.
+    unsafe fn default_output_uid() -> Option<*const c_void> {
+        let mut device: AudioDeviceID = 0;
+        if get_property(SYSTEM_OBJECT, fourcc(b"dOut"), &mut device) != 0 || device == 0 {
+            return None;
+        }
+        let mut uid: *const c_void = ptr::null();
+        if get_property(device, fourcc(b"uid "), &mut uid) != 0 || uid.is_null() {
+            return None;
+        }
+        Some(uid)
     }
 
     #[link(name = "objc", kind = "dylib")]
@@ -636,6 +692,7 @@ mod macos_tap {
         static kCFTypeDictionaryValueCallBacks: c_void;
         static kCFTypeArrayCallBacks: c_void;
         static kCFBooleanTrue: *const c_void;
+        static kCFBooleanFalse: *const c_void;
     }
 
     const K_CFSTRING_ENCODING_UTF8: u32 = 0x0800_0100;
@@ -831,17 +888,7 @@ mod macos_tap {
             nsstr
         };
 
-        // Build aggregate device dictionary.
-        let key_name = cfstr("name");
-        let val_name = cfstr("ToneMorph Audio Copy Tap");
-        let key_uid = cfstr("uid");
-        let val_uid = cfstr("com.tonemorph.audio-copy.tap");
-        let key_private = cfstr("private");
-        let key_tap_list = cfstr("taps");
-        let key_tap_uid = cfstr("uid");
-
         let tap_uid_cf = {
-            // get UTF8 from NSString
             let utf8_sel = sel_registerName(c"UTF8String".as_ptr());
             let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const i8 =
                 std::mem::transmute(objc_msgSend as *const ());
@@ -852,51 +899,70 @@ mod macos_tap {
                 CFStringCreateWithCString(ptr::null(), cstr, K_CFSTRING_ENCODING_UTF8)
             }
         };
+        let Some(output_uid) = default_output_uid() else {
+            CFRelease(tap_uid_cf);
+            CFRelease(tap_desc as *const c_void);
+            let _ = destroy_tap(tap_id);
+            return Err("No default output device to capture from.".into());
+        };
 
-        let tap_dict_keys = [key_tap_uid];
-        let tap_dict_vals = [tap_uid_cf];
-        let tap_dict = CFDictionaryCreate(
-            ptr::null(),
-            tap_dict_keys.as_ptr(),
-            tap_dict_vals.as_ptr(),
-            1,
-            &kCFTypeDictionaryKeyCallBacks as *const _ as *const c_void,
-            &kCFTypeDictionaryValueCallBacks as *const _ as *const c_void,
-        );
-        let tap_array_vals = [tap_dict];
-        let tap_array = CFArrayCreate(
-            ptr::null(),
-            tap_array_vals.as_ptr(),
-            1,
-            &kCFTypeArrayCallBacks as *const _ as *const c_void,
-        );
-
-        let keys = [key_name, key_uid, key_private, key_tap_list];
-        let values = [val_name, val_uid, kCFBooleanTrue, tap_array];
-        let agg_dict = CFDictionaryCreate(
-            ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            4,
-            &kCFTypeDictionaryKeyCallBacks as *const _ as *const c_void,
-            &kCFTypeDictionaryValueCallBacks as *const _ as *const c_void,
-        );
+        // Keys from AudioHardware.h. macOS only feeds a tap through an
+        // aggregate device that has a main (clock) sub-device, includes the
+        // tap with drift compensation, and auto-starts the tap; without these
+        // the IO proc is never called and nothing is recorded.
+        let dict = |pairs: &[(*const c_void, *const c_void)]| {
+            let keys: Vec<_> = pairs.iter().map(|p| p.0).collect();
+            let values: Vec<_> = pairs.iter().map(|p| p.1).collect();
+            CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                pairs.len() as isize,
+                &kCFTypeDictionaryKeyCallBacks as *const _ as *const c_void,
+                &kCFTypeDictionaryValueCallBacks as *const _ as *const c_void,
+            )
+        };
+        let array = |items: &[*const c_void]| {
+            CFArrayCreate(
+                ptr::null(),
+                items.as_ptr(),
+                items.len() as isize,
+                &kCFTypeArrayCallBacks as *const _ as *const c_void,
+            )
+        };
+        let mut owned: Vec<*const c_void> = Vec::new();
+        let mut cf = |v: *const c_void| {
+            owned.push(v);
+            v
+        };
+        let unique = format!("com.tonemorph.audio-copy.tap.{}", std::process::id());
+        let sub_device = dict(&[(cf(cfstr("uid")), output_uid)]);
+        let tap_entry = dict(&[
+            (cf(cfstr("uid")), tap_uid_cf),
+            (cf(cfstr("drift")), kCFBooleanTrue),
+        ]);
+        let sub_devices = array(&[sub_device]);
+        let taps = array(&[tap_entry]);
+        let agg_dict = dict(&[
+            (cf(cfstr("name")), cf(cfstr("ToneMorph Audio Copy Tap"))),
+            (cf(cfstr("uid")), cf(cfstr(&unique))),
+            (cf(cfstr("master")), output_uid),
+            (cf(cfstr("private")), kCFBooleanTrue),
+            (cf(cfstr("stacked")), kCFBooleanFalse),
+            (cf(cfstr("TapAutoStart")), kCFBooleanTrue),
+            (cf(cfstr("subdevices")), sub_devices),
+            (cf(cfstr("taps")), taps),
+        ]);
 
         let mut agg_id: AudioObjectID = 0;
         let status = AudioHardwareCreateAggregateDevice(agg_dict, &mut agg_id);
 
-        // release CF objects we created
-        CFRelease(agg_dict);
-        CFRelease(tap_array);
-        CFRelease(tap_dict);
-        CFRelease(tap_uid_cf);
-        CFRelease(key_name);
-        CFRelease(val_name);
-        CFRelease(key_uid);
-        CFRelease(val_uid);
-        CFRelease(key_private);
-        CFRelease(key_tap_list);
-        CFRelease(key_tap_uid);
+        for v in [agg_dict, taps, sub_devices, tap_entry, sub_device, tap_uid_cf, output_uid] {
+            CFRelease(v);
+        }
+        for v in owned {
+            CFRelease(v);
+        }
         CFRelease(tap_desc as *const c_void);
 
         if status != 0 {
@@ -906,10 +972,26 @@ mod macos_tap {
             ));
         }
 
-        // We need the tap's stream format. Query default sample rate from aggregate device.
-        // For simplicity assume 48kHz stereo; the tap will deliver in device format.
-        let sample_rate: u32 = 48_000;
-        let channels: usize = 2;
+        // The tap delivers in its own format; use its real rate and channels.
+        let mut format = AudioStreamBasicDescription::default();
+        let fmt_status = get_property(tap_id, fourcc(b"tfmt"), &mut format);
+        // Samples arrive at the aggregate device's clock (its main output
+        // device), which can differ from the tap's nominal format, e.g.
+        // Bluetooth headphones in hands-free mode run at 24 kHz.
+        let mut device_rate: f64 = 0.0;
+        let rate_status = get_property(agg_id, fourcc(b"nsrt"), &mut device_rate);
+        let sample_rate: u32 = if rate_status == 0 && device_rate > 0.0 {
+            device_rate.round() as u32
+        } else if fmt_status == 0 && format.sample_rate > 0.0 {
+            format.sample_rate.round() as u32
+        } else {
+            48_000
+        };
+        let channels: usize = if fmt_status == 0 && format.channels_per_frame > 0 {
+            format.channels_per_frame as usize
+        } else {
+            2
+        };
         let max_frames = max_seconds.saturating_mul(sample_rate as usize);
         let (producer, consumer) = RingBuffer::<f32>::new(max_frames.max(1));
         let shared = Shared::new(sample_rate);
@@ -1106,5 +1188,37 @@ mod tests {
     fn default_source_is_non_panicking() {
         let _ = default_source();
         let _ = list_sources();
+    }
+}
+
+/// Manual probe: `cargo test --lib system_tap_probe -- --ignored --nocapture`
+/// while something is playing. Prints what the macOS system tap captured.
+#[cfg(all(test, target_os = "macos"))]
+mod probe {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn system_tap_probe() {
+        let handle = start_capture(CaptureConfig {
+            source: CaptureSourceId::SystemTap,
+            max_seconds: 5,
+        });
+        let handle = match handle {
+            Ok(h) => h,
+            Err(e) => panic!("start failed: {e}"),
+        };
+        for _ in 0..6 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let s = handle.snapshot();
+            eprintln!("frames={} peak={:.4} err={:?}", s.frames_captured, s.peak, s.error);
+        }
+        match handle.stop_and_take_clip("probe") {
+            Ok(clip) => {
+                let peak = clip.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                eprintln!("clip: {} samples @ {} Hz, peak {peak:.4}", clip.samples.len(), clip.sample_rate);
+            }
+            Err(e) => eprintln!("clip error: {e}"),
+        }
     }
 }

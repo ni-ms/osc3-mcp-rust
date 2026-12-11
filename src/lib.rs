@@ -43,6 +43,10 @@ pub struct SineSynth {
     /// Master effects applied to the summed voice signal before the limiter.
     effects: EffectsChain,
     audition_note: Arc<ui::keyboard::AuditionNote>,
+    /// Debug builds: hold middle C when TONEMORPH_TEST_TONE is set, to check
+    /// the audio path without touching the GUI.
+    #[cfg(debug_assertions)]
+    debug_test_tone: bool,
     audition_voice: Voice,
     audition_active_note: u8,
 }
@@ -71,6 +75,8 @@ impl Default for SineSynth {
             preview_playback,
             effects: EffectsChain::new(sample_rate),
             audition_note: Arc::new(ui::keyboard::AuditionNote::new()),
+            #[cfg(debug_assertions)]
+            debug_test_tone: std::env::var_os("TONEMORPH_TEST_TONE").is_some(),
             audition_voice: Voice::new_with_pan(sample_rate, 0.0),
             audition_active_note: ui::keyboard::NOTE_OFF,
         }
@@ -212,7 +218,11 @@ impl Plugin for SineSynth {
     ) -> ProcessStatus {
         let mut next_event = context.next_event();
         self.sync_unison_voice_counts();
-        let note = self.audition_note.load();
+        let mut note = self.audition_note.load();
+        #[cfg(debug_assertions)]
+        if self.debug_test_tone && note == ui::keyboard::NOTE_OFF {
+            note = 60;
+        }
         if note != self.audition_active_note {
             if note == ui::keyboard::NOTE_OFF {
                 self.audition_voice.note_off();
@@ -266,10 +276,23 @@ impl Plugin for SineSynth {
         // destroying replaced sample buffers on the callback.
         self.preview_playback.mix_into(buffer, self.sample_rate);
 
+        // Include preview playback in the published peak (preview is mixed in
+        // after the synth render above). Scan the final buffer so the meter
+        // reflects what is actually heard. No allocations.
+        let mut output_peak = block_peak;
+        for channel_samples in buffer.iter_samples() {
+            for sample in channel_samples {
+                let a = sample.abs();
+                if a > output_peak {
+                    output_peak = a;
+                }
+            }
+        }
+
         // Publish the block peak to the GUI meter, decaying the previous value
         // so the bar releases smoothly. One relaxed load + store — RT-safe.
         let released = self.peak_meter.load() * METER_DECAY;
-        self.peak_meter.store(block_peak.max(released));
+        self.peak_meter.store(output_peak.max(released));
 
         ProcessStatus::Normal
     }

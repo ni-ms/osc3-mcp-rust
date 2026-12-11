@@ -196,6 +196,8 @@ pub enum AudioCopyEvent {
     SetTrimStartSamples(usize),
     SetTrimEndSamples(usize),
     ResetTrim,
+    /// Discard the loaded or recorded clip and its stems.
+    ClearClip,
 }
 
 #[derive(Lens)]
@@ -594,9 +596,15 @@ impl AudioCopyState {
         if !self.jobs.finish(ticket) {
             return;
         }
+        let peak = clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+        let peak_db_str = if peak > 0.0 {
+            format!("{:.1} dBFS", 20.0 * peak.log10())
+        } else {
+            "-inf dBFS".to_string()
+        };
         self.clip_info = format!(
-            "{} · {:.1}s · {} Hz",
-            clip.name, clip.duration_secs, clip.sample_rate
+            "{} · {:.1}s · {} Hz · peak {}",
+            clip.name, clip.duration_secs, clip.sample_rate, peak_db_str
         );
         self.trim = TrimRange::full(clip.samples.len());
         self.peaks = Arc::new(waveform::compute_peaks(&clip.samples, 512));
@@ -607,6 +615,28 @@ impl AudioCopyState {
         self.preview_position = 0;
         self.update_trim_label();
         self.status = "Clip ready. Trim if needed, then play or Separate.".into();
+    }
+
+    fn clear_clip(&mut self) {
+        if self.is_recording {
+            return;
+        }
+        if self.previewing_clip {
+            let _ = self.preview.stop();
+        }
+        self.cancel();
+        self.generation = ClipGeneration::fresh();
+        self.clip = None;
+        self.clip_info.clear();
+        self.peaks = Arc::new(Vec::new());
+        self.trim = TrimRange::full(0);
+        self.stems = Arc::default();
+        self.previewing_clip = false;
+        self.preview_playing = false;
+        self.preview_position = 0;
+        self.capture_elapsed = 0.0;
+        self.update_trim_label();
+        self.status = "Upload an audio clip or record system audio to begin.".into();
     }
 
     fn on_stems_ready(&mut self, ticket: &JobTicket, stems: &Arc<[Stem]>, note: &Option<String>) {
@@ -828,6 +858,7 @@ impl Model for AudioCopyState {
             AudioCopyEvent::SetTrimStartSamples(v) => self.set_trim_start(*v),
             AudioCopyEvent::SetTrimEndSamples(v) => self.set_trim_end(*v),
             AudioCopyEvent::ResetTrim => self.reset_trim(),
+            AudioCopyEvent::ClearClip => self.clear_clip(),
         });
     }
 }
@@ -973,13 +1004,20 @@ impl View for WaveformView {
 
         let mid = bounds.y + bounds.h * 0.5;
         let amp = (bounds.h * 0.42).max(1.0);
+        // Scale display so the loudest peak fills ~90% of the height.
+        // Display only; never changes the audio.
+        let peak_abs = peaks
+            .iter()
+            .fold(0.0f32, |m, p| m.max(p.max.abs()).max(p.min.abs()));
+        let display_gain = if peak_abs > 0.000_001 { 0.9 / peak_abs } else { 1.0 };
+        let draw_amp = amp * display_gain;
 
         // dimmed full waveform
         let mut dim = vg::Paint::default();
         dim.set_style(vg::PaintStyle::Fill);
         dim.set_color(vg::Color::from_argb(70, 75, 99, 214));
         dim.set_anti_alias(true);
-        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, amp, &dim);
+        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, draw_amp, &dim);
 
         // shade outside selection
         let start_x = Self::sample_to_x(bounds.x, bounds.w, trim.start.min(total), total);
@@ -1001,7 +1039,7 @@ impl View for WaveformView {
         sel.set_anti_alias(true);
         canvas.save();
         canvas.clip_rect(vg::Rect::new(start_x, bounds.y, end_x, bounds.y + bounds.h), None, None);
-        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, amp, &sel);
+        draw_peaks(canvas, &peaks, bounds.x, bounds.w, mid, draw_amp, &sel);
         canvas.restore();
 
         // trim handles
@@ -1073,12 +1111,13 @@ pub fn audio_copy_panel(cx: &mut Context) {
                 }
             });
 
-            Label::new(cx, AudioCopyState::capture_elapsed.map(|s| format!("{s:04.1}s")))
-                .class("ac-info")
-                .width(Pixels(40.0));
-            Label::new(cx, AudioCopyState::capture_max_secs.map(|s| format!("/ {s:.0}s")))
-                .class("ac-info")
-                .width(Pixels(40.0));
+            Binding::new(cx, AudioCopyState::capture_elapsed, |cx, elapsed| {
+                let elapsed = elapsed.get(cx);
+                let max = AudioCopyState::capture_max_secs.get(cx);
+                Label::new(cx, &format!("{elapsed:.1} s / {max:.0} s"))
+                    .class("ac-info")
+                    .width(Pixels(72.0));
+            });
 
             // Recording level, driven by the 50 ms capture poll. Not a
             // `Meter`: a second vizia timer next to the header meter's makes
@@ -1220,6 +1259,10 @@ pub fn audio_copy_panel(cx: &mut Context) {
 
             Button::new(cx, |cx| Label::new(cx, "Reset trim"))
                 .on_press(|cx| cx.emit(AudioCopyEvent::ResetTrim))
+                .class("ac-btn");
+
+            Button::new(cx, |cx| Label::new(cx, "Clear"))
+                .on_press(|cx| cx.emit(AudioCopyEvent::ClearClip))
                 .class("ac-btn");
 
             Element::new(cx).width(Stretch(1.0)).height(Pixels(0.0));
