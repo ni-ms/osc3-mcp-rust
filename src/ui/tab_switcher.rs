@@ -189,7 +189,23 @@ impl TabSwitcher {
         let width = tab.width.unwrap_or(120.0);
         let flex = tab.flex;
 
-        let mut handle = Button::new(cx, |cx| Label::new(cx, &tab.label).class("tab-label"))
+        let mut handle = Button::new(cx, |cx| {
+            VStack::new(cx, |cx| {
+                Label::new(cx, &tab.label)
+                    .class("tab-label")
+                    .width(Stretch(1.0))
+                    .height(Auto);
+                // Shown only where CSS colours it (the in-card tabs).
+                Element::new(cx)
+                    .class("tab-underline")
+                    .height(Pixels(2.0))
+                    .width(Stretch(1.0));
+            })
+            .alignment(Alignment::Center)
+            .gap(Pixels(3.0))
+            .width(Stretch(1.0))
+            .height(Stretch(1.0))
+        })
             .class("tab")
             .height(Stretch(1.0))
             .cursor(CursorIcon::Hand)

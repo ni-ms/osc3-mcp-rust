@@ -54,5 +54,20 @@ strip = "none"
 [patch."https://github.com/vizia/baseview.git"]
 baseview = { path = "vendor/baseview" }
 
+
+# vizia fork with fixes for the multi-timer freeze and the padding shorthand:
+# https://github.com/ni-ms/vizia/tree/tonemorph-fixes
+[patch."https://github.com/vizia/vizia"]
+vizia = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_baseview = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_core = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_derive = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_id = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_input = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_storage = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_style = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_window = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+vizia_winit = { git = "https://github.com/ni-ms/vizia", rev = "550501ac2203fcf2af3e8d7005eb8abe956a40a5" }
+
 [dev-dependencies]
 nice-assert-no-alloc = { version = "1", features = ["backtrace", "log"] }

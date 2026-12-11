@@ -667,26 +667,30 @@ pub(crate) fn create(
                 .padding(Pixels(10.0));
             });
 
+            // Inset the keyboard card like the cards above it.
             HStack::new(cx, |cx| {
-                Label::new(cx, "AUDITION").class("audition-heading");
-                super::keyboard::Keyboard::new(cx, audition_note.clone())
-                    .height(Pixels(44.0))
-                    .width(Stretch(1.0));
-                Label::new(cx, "C4–C6  click/drag").class("audition-hint");
+                HStack::new(cx, |cx| {
+                    Label::new(cx, "AUDITION").class("audition-heading");
+                    super::keyboard::Keyboard::new(cx, audition_note.clone())
+                        .height(Pixels(44.0))
+                        .width(Stretch(1.0));
+                    Label::new(cx, "C4–C6  click/drag").class("audition-hint");
+                })
+                .class("audition-panel")
+                .height(Pixels(60.0))
+                .width(Stretch(1.0))
+                .padding_left(Pixels(14.0))
+                .padding_right(Pixels(14.0))
+                .padding_top(Pixels(10.0))
+                .padding_bottom(Pixels(10.0))
+                .gap(Pixels(12.0))
+                .alignment(Alignment::Center)
+                .min_width(Pixels(0.0));
             })
-            .class("audition-panel")
-            .height(Pixels(60.0))
-            .left(Pixels(10.0))
-            .right(Pixels(10.0))
-            .bottom(Pixels(10.0))
-            .width(Stretch(1.0))
-            .padding_left(Pixels(14.0))
-            .padding_right(Pixels(14.0))
-            .padding_top(Pixels(10.0))
-            .padding_bottom(Pixels(10.0))
-            .gap(Pixels(12.0))
-            .alignment(Alignment::Center)
-            .min_width(Pixels(0.0));
+            .height(Auto)
+            .padding_left(Pixels(10.0))
+            .padding_right(Pixels(10.0))
+            .padding_bottom(Pixels(10.0));
 
             settings::settings_overlay(cx);
         })

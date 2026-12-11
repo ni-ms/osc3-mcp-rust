@@ -54,3 +54,17 @@ fn format_db_shows_inf_when_silent_and_one_decimal_when_active() {
     assert!(s.starts_with("-12."));
 }
 
+
+/// Regression for the vendored vizia timer fix: two running timers used to
+/// make `start_timer` spin forever inside `modify_timer`.
+#[test]
+fn two_meter_timers_do_not_hang() {
+    use vizia_plug::vizia::{backend::BackendContext, events::EventManager};
+    let mut backend = BackendContext::new(Context::new());
+    let cx = backend.context();
+    cx.windows.insert(Entity::root(), Default::default());
+    Meter::new(cx, std::sync::Arc::new(PeakMeter::new()));
+    Meter::new(cx, std::sync::Arc::new(PeakMeter::new()));
+    Meter::new(cx, std::sync::Arc::new(PeakMeter::new()));
+    EventManager::new().flush_events(backend.context(), |_| {});
+}
