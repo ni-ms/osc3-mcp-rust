@@ -200,6 +200,10 @@ pub enum AudioCopyEvent {
     ClearClip,
 }
 
+/// Shown when a system-audio recording is exact digital silence, which is
+/// what macOS delivers when the launching app lacks permission.
+const SYSTEM_AUDIO_SILENT_HINT: &str = "No system audio is reaching ToneMorph. macOS only shares it with apps you allow: open System Settings > Privacy & Security > Screen & System Audio Recording, add the app you launched ToneMorph from (e.g. RustRover, Terminal, or your DAW) under System Audio Recording Only, then quit and reopen that app.";
+
 #[derive(Lens)]
 pub struct AudioCopyState {
     params: Arc<SineParams>,
@@ -403,6 +407,15 @@ impl AudioCopyState {
         if let Some(err) = snap.error.clone() {
             self.capture_error = err;
         }
+        // macOS gives an unauthorised system tap pure digital silence rather
+        // than an error. After 3 s of exact zeros, say how to fix it.
+        if self.capture_error.is_empty()
+            && snap.peak == 0.0
+            && snap.elapsed_secs() > 3.0
+            && self.selected_capture_source().is_some_and(|s| s.id == capture::CaptureSourceId::SystemTap)
+        {
+            self.capture_error = SYSTEM_AUDIO_SILENT_HINT.into();
+        }
         let should_stop = snap.done || snap.frames_captured >= snap.max_frames;
         if should_stop {
             self.finish_recording(cx, false);
@@ -424,6 +437,15 @@ impl AudioCopyState {
         let source_label = handle.source_label().to_string();
         match handle.stop_and_take_clip(format!("Recording ({source_label})")) {
             Ok(clip) => {
+                let silent = clip.samples.iter().all(|s| *s == 0.0);
+                if silent && source_label.contains("System Audio") {
+                    self.capture_elapsed = 0.0;
+                    self.capture_peak = 0.0;
+                    self.capture_meter.store(0.0);
+                    self.capture_error = SYSTEM_AUDIO_SILENT_HINT.into();
+                    self.status = "Recording was completely silent.".into();
+                    return;
+                }
                 self.cancel();
                 self.generation = ClipGeneration::fresh();
                 self.stems = Arc::default();
