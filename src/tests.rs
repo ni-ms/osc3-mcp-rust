@@ -167,3 +167,23 @@ fn soft_limit_is_transparent_below_threshold_and_limits_above() {
     let limited_neg = super::soft_limit(-2.0);
     assert!(limited_neg < -0.891 && limited_neg >= -1.0);
 }
+
+#[test]
+fn keyboard_drag_preserves_output_across_retriggers() {
+    for rate in [44100.0, 48000.0, 96000.0] {
+        let mut synth = support::synth(rate);
+        synth.audition_note.set(60);
+        let mut previous = support::render(&mut synth, 4096, vec![]);
+        for (note, frames) in [(64, 17), (67, 256), (ui::keyboard::NOTE_OFF, 23), (69, 512)] {
+            synth.audition_note.set(note);
+            let next = support::render(&mut synth, frames, vec![]);
+            if note != ui::keyboard::NOTE_OFF {
+                for ch in 0..2 {
+                    assert_eq!(next[ch][0], *previous[ch].last().unwrap());
+                }
+            }
+            previous = next;
+        }
+        assert!(previous[0][256..].iter().any(|s| s.abs() > 0.01));
+    }
+}

@@ -57,7 +57,8 @@ fn startup_skips_device_discovery_for_help_listing_and_virtual_backends() {
 fn startup_skips_unusable_devices_and_fills_missing_options() {
     let mut args = vec!["synth".into()];
     configure_test_devices(&mut args, Some(true)).unwrap();
-    assert_eq!(option(&args, "--output-device", ""), Some("Headphones"));
+    let expected = (!cfg!(target_os = "macos")).then_some("Headphones");
+    assert_eq!(option(&args, "--output-device", ""), expected);
     assert_eq!(option(&args, "--period-size", "-p"), Some("512"));
     assert_eq!(option(&args, "--sample-rate", "-r"), Some("48000"));
     assert!(option(&args, "--backend", "-b").is_some());
@@ -95,4 +96,39 @@ fn startup_reports_invalid_options_and_missing_devices() {
         )),
         Err("device error".into())
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn default_output_does_not_require_device_description() {
+    let mut args = vec!["synth".into()];
+    configure_with(&mut args, |_| {
+        let mut headphones = devices().pop().unwrap();
+        headphones.0 = None;
+        Ok([headphones])
+    })
+    .unwrap();
+    assert_eq!(option(&args, "--output-device", ""), None);
+}
+
+#[test]
+fn bluetooth_call_rate_listed_first_does_not_win() {
+    let config = |rate| {
+        Config::new(
+            2,
+            rate,
+            rate,
+            SupportedBufferSize::Range { min: 64, max: 1024 },
+            SampleFormat::F32,
+        )
+    };
+    let mut args = vec!["synth".into()];
+    configure_with(&mut args, |_| {
+        Ok([Device(
+            Some("Atom"),
+            Some(vec![config(16000), config(44100)]),
+        )])
+    })
+    .unwrap();
+    assert_eq!(option(&args, "--sample-rate", "-r"), Some("44100"));
 }

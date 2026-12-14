@@ -1,4 +1,4 @@
-//! Bounded preview commands and callback-owned mono playback.
+//! Bounded preview commands and callback-owned stereo playback.
 //!
 //! Control requests contain one coherent clip/rate/transport command. The audio
 //! callback owns playback position and returns replaced clips to a retirement
@@ -35,7 +35,51 @@ impl fmt::Display for PreviewQueueFull {
     }
 }
 
+// Blackman-windowed sinc, sampled densely once outside the audio callback.
+const RADIUS: usize = 32;
+const RESOLUTION: usize = 1024;
+fn kernel_table() -> Vec<f32> {
+    (0..=RADIUS * RESOLUTION)
+        .map(|i| {
+            if i == 0 {
+                return 1.0;
+            }
+            let x = std::f64::consts::PI * i as f64 / RESOLUTION as f64;
+            let w = x / RADIUS as f64;
+            (x.sin() / x * (0.42 + 0.5 * w.cos() + 0.08 * (2.0 * w).cos())) as f32
+        })
+        .collect()
+}
+
+fn interpolate(data: &[f32], pos: f64, step: f64, table: &[f32]) -> f32 {
+    let i = pos as usize;
+    let frac = (pos - i as f64) as f32;
+    if step <= 1.0 && frac == 0.0 {
+        return data[i];
+    }
+    if data.len() < RADIUS {
+        return data[i] + frac * (data[(i + 1).min(data.len() - 1)] - data[i]);
+    }
+    // Narrow the passband on downsampling. Bound work for extreme rate ratios.
+    let cutoff = if step > 1.0 { 0.95 / step as f32 } else { 1.0 };
+    let radius = (RADIUS as f32 / cutoff).ceil().min(256.0) as usize;
+    let mut sum = 0.0;
+    let mut weight = 0.0;
+    for j in i.saturating_sub(radius - 1)..(i + radius + 1).min(data.len()) {
+        let x = ((j as isize - i as isize) as f32 - frac).abs() * cutoff * RESOLUTION as f32;
+        let k = x as usize;
+        if k + 1 >= table.len() {
+            continue;
+        }
+        let w = table[k] + (x - k as f32) * (table[k + 1] - table[k]);
+        sum += w * (data[j] - data[i]);
+        weight += w;
+    }
+    data[i] + sum / weight.max(1e-6)
+}
+
 struct PreviewClip {
+    side: Option<Arc<Vec<f32>>>,
     samples: Arc<Vec<f32>>,
     sample_rate: u32,
 }
@@ -99,8 +143,9 @@ pub struct PreviewPlayback {
     clip: Option<PreviewClip>,
     pending: Option<PreviewCommand>,
     generation: PreviewGeneration,
-    /// Output-frame cursor (advanced once per output sample).
-    position: usize,
+    kernel: Vec<f32>,
+    // Fractional source frame, preserved across host rate changes.
+    position: f64,
     /// Last known source-sample index, for UI playhead.
     source_position: usize,
     playing: bool,
@@ -131,7 +176,8 @@ impl PreviewPlayer {
                 clip: None,
                 pending: None,
                 generation: PreviewGeneration(0),
-                position: 0,
+                kernel: kernel_table(),
+                position: 0.0,
                 source_position: 0,
                 playing: false,
             },
@@ -144,7 +190,17 @@ impl PreviewPlayer {
         samples: Arc<Vec<f32>>,
         sample_rate: u32,
     ) -> Result<PreviewGeneration, PreviewQueueFull> {
+        self.audition_stereo(samples, None, sample_rate)
+    }
+
+    pub fn audition_stereo(
+        &self,
+        samples: Arc<Vec<f32>>,
+        side: Option<Arc<Vec<f32>>>,
+        sample_rate: u32,
+    ) -> Result<PreviewGeneration, PreviewQueueFull> {
         self.submit(PreviewAction::Start(PreviewClip {
+            side: side.filter(|v| v.len() == samples.len()),
             samples,
             sample_rate: sample_rate.max(1),
         }))
@@ -297,12 +353,12 @@ impl PreviewPlayback {
                 PreviewAction::Start(clip) => {
                     // `self.clip` was moved into retirement above.
                     self.clip = Some(clip);
-                    self.position = 0;
+                    self.position = 0.0;
                     self.source_position = 0;
                     self.playing = true;
                 }
                 PreviewAction::Play => {
-                    self.position = 0;
+                    self.position = 0.0;
                     self.source_position = 0;
                     self.playing = true;
                 }
@@ -317,8 +373,7 @@ impl PreviewPlayback {
         }
     }
 
-    /// Consume commands at the block boundary, then mix mono into all outputs.
-    /// Gain and nearest-sample resampling preserve the original implementation.
+    /// Consume commands at the block boundary and mix into host outputs.
     pub fn mix_into(&mut self, buffer: &mut Buffer, host_sr: f32) {
         self.consume_commands();
         self.mix_loaded(buffer, host_sr);
@@ -338,21 +393,25 @@ impl PreviewPlayback {
             return;
         }
 
-        let step = clip.sample_rate as f32 / host_sr.max(1.0);
+        let step = clip.sample_rate as f64 / host_sr.max(1.0) as f64;
         for channel_samples in buffer.iter_samples() {
-            let src = (self.position as f32 * step) as usize;
+            let src = self.position as usize;
             if src >= clip.samples.len() {
                 self.playing = false;
-                self.position = 0;
+                self.position = 0.0;
                 self.source_position = 0;
                 return;
             }
             self.source_position = src;
-            let sample = clip.samples[src] * PREVIEW_GAIN;
-            for out in channel_samples {
-                *out += sample;
+            let mid = interpolate(&clip.samples, self.position, step, &self.kernel);
+            let side = clip
+                .side
+                .as_ref()
+                .map_or(0.0, |v| interpolate(v, self.position, step, &self.kernel));
+            for (ch, out) in channel_samples.into_iter().enumerate() {
+                *out += (if ch == 0 { mid + side } else { mid - side }) * PREVIEW_GAIN;
             }
-            self.position += 1;
+            self.position += step;
         }
     }
 }
@@ -421,7 +480,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             render(&mut playback, 4, 16_000.0),
-            [0.45, 0.45, -0.45, -0.45]
+            [0.45, 0.0, -0.45, -0.125 * PREVIEW_GAIN]
         );
         assert!(
             retired.upgrade().is_some(),
@@ -484,17 +543,18 @@ mod tests {
     }
 
     #[test]
-    fn host_rate_changes_keep_original_nearest_sample_behavior() {
+    fn host_rate_changes_preserve_source_position() {
         let (player, mut playback) = PreviewPlayer::channel();
         player
             .audition(Arc::new(vec![0.25, 0.5, 0.75, 1.0]), 8_000)
             .unwrap();
-        assert_eq!(render(&mut playback, 2, 16_000.0), [0.225, 0.225]);
-        // The inherited algorithm keeps its output-frame cursor across host
-        // rate changes and uses the current block's source/host rate ratio.
+        assert_eq!(
+            render(&mut playback, 2, 16_000.0),
+            [0.225, 0.375 * PREVIEW_GAIN]
+        );
         assert_eq!(
             render(&mut playback, 2, 8_000.0),
-            [0.75 * PREVIEW_GAIN, PREVIEW_GAIN]
+            [0.5 * PREVIEW_GAIN, 0.75 * PREVIEW_GAIN]
         );
     }
 
@@ -531,6 +591,7 @@ mod tests {
                 playback
                     .retired
                     .push(PreviewClip {
+                        side: None,
                         samples,
                         sample_rate: 16_000
                     })
@@ -548,6 +609,7 @@ mod tests {
                 .push(PreviewCommand {
                     generation: PreviewGeneration(2),
                     action: PreviewAction::Start(PreviewClip {
+                        side: None,
                         samples: replacement,
                         sample_rate: 8_000
                     }),
@@ -619,6 +681,7 @@ mod tests {
                     playback
                         .retired
                         .push(PreviewClip {
+                            side: None,
                             samples: Arc::new(vec![0.75; 128]),
                             sample_rate: 16_000,
                         })

@@ -19,6 +19,7 @@ fn tone(freq: f32, sr: u32, len: usize) -> Vec<f32> {
 fn clip(samples: Vec<f32>) -> Clip {
     let duration_secs = samples.len() as f32 / 16000.0;
     Clip {
+        side: None,
         samples: Arc::new(samples),
         sample_rate: 16000,
         name: "fixture.wav".into(),
@@ -172,7 +173,7 @@ fn preview_resamples_and_stop_preserves_existing_audio() {
     let (p, mut playback) = PreviewPlayer::channel();
     p.audition(Arc::new(vec![0.0, 1.0]), 8000).unwrap();
     let audio = mix(&mut playback, 4, 16000.0);
-    assert_eq!(audio[0], [0.1, 0.1, 1.0, 1.0]);
+    assert_eq!(audio[0], [0.1, 0.55, 1.0, 1.0]);
     p.stop().unwrap();
     assert_eq!(mix(&mut playback, 2, 16000.0)[0], [0.1, 0.1]);
 }
@@ -275,13 +276,31 @@ fn local_match_uses_only_trimmed_samples() {
 
     let low = Stem {
         label: "low".into(),
-        samples: Arc::new(trimmed_samples(&samples, TrimRange { start: 0, end: 8000 }).to_vec()),
+        samples: Arc::new(
+            trimmed_samples(
+                &samples,
+                TrimRange {
+                    start: 0,
+                    end: 8000,
+                },
+            )
+            .to_vec(),
+        ),
         sample_rate: sr,
         kind: StemKind::Harmonic,
     };
     let high = Stem {
         label: "high".into(),
-        samples: Arc::new(trimmed_samples(&samples, TrimRange { start: 8000, end: 16000 }).to_vec()),
+        samples: Arc::new(
+            trimmed_samples(
+                &samples,
+                TrimRange {
+                    start: 8000,
+                    end: 16000,
+                },
+            )
+            .to_vec(),
+        ),
         sample_rate: sr,
         kind: StemKind::Harmonic,
     };
@@ -294,4 +313,84 @@ fn local_match_uses_only_trimmed_samples() {
         p_low.filter_cutoff,
         p_high.filter_cutoff
     );
+}
+
+#[test]
+fn local_match_tracks_overtones_and_rejects_unrelated_peaks() {
+    let mut samples = tone(220., 16000, 32000);
+    for (freq, level) in [(440., 0.6), (660., 0.3), (311., 0.5)] {
+        for (x, y) in samples.iter_mut().zip(tone(freq, 16000, 32000)) {
+            *x += level * y;
+        }
+    }
+    for (x, y) in samples.iter_mut().zip(tone(5000., 16000, 100)) {
+        *x += 4. * y;
+    }
+    let stem = Stem {
+        samples: Arc::new(samples),
+        label: "tone".into(),
+        kind: StemKind::Harmonic,
+        sample_rate: 16000,
+    };
+    let p = analyze::match_local(&stem, &SineParams::default());
+    assert!(p.gain1 + p.gain2 * p.unison_volume2 + p.gain3 * p.unison_volume3 <= 0.85001);
+    assert_eq!((p.frequency2, p.frequency3), (880., 1320.));
+    assert!((p.gain2 * p.unison_volume2 / p.gain1 - 0.6).abs() < 0.08);
+    assert!((p.gain3 * p.unison_volume3 / p.gain1 - 0.3).abs() < 0.05);
+}
+
+#[test]
+fn separated_tone_has_no_opening_spike() {
+    let input = clip(tone(125., 16000, 16000));
+    let (stems, _) = separate::separate(Engine::Dsp, &input).unwrap();
+    assert!(stems.len() > 1);
+    for stem in &stems[1..] {
+        assert_eq!(stem.samples.len(), input.samples.len());
+        assert!(stem.samples[..512].iter().all(|x| x.abs() < 0.75));
+    }
+}
+
+#[test]
+fn imported_stereo_survives_mono_analysis() {
+    let dir = TempDir::new();
+    let path = dir.0.join("stereo.wav");
+    std::fs::write(&path, wav(&[16384, -16384, 0, 8192], 2, 48000)).unwrap();
+    let clip = load_clip(&path).unwrap();
+    assert_eq!(clip.samples[0], 0.0);
+    let (player, mut playback) = PreviewPlayer::channel();
+    player
+        .audition_stereo(clip.samples, clip.side, 48000)
+        .unwrap();
+    let out = mix(&mut playback, 2, 48000.0);
+    assert!((out[0][0] - 0.55).abs() < 1e-5);
+    assert!((out[1][0] + 0.35).abs() < 1e-5);
+    assert!((out[0][1] - 0.1).abs() < 1e-5);
+}
+
+#[test]
+fn preview_conversion_preserves_treble_and_rejects_aliases() {
+    for (source, host, hz, reject) in [(44100, 48000, 12000., false), (96000, 48000, 32000., true)]
+    {
+        let (player, mut playback) = PreviewPlayer::channel();
+        player
+            .audition(Arc::new(tone(hz, source, 8192)), source)
+            .unwrap();
+        let out = mix(&mut playback, 4096, host as f32);
+        let mut power = 0.0;
+        for i in 128..3968 {
+            let phase = std::f64::consts::TAU * hz as f64 * i as f64 / host as f64;
+            let expected = if reject {
+                0.0
+            } else {
+                0.45 * phase.sin() as f32
+            };
+            power += (out[0][i] - 0.1 - expected).powi(2);
+        }
+        let rms = (power / 3840.0).sqrt();
+        eprintln!(
+            "{source} to {host} at {hz} Hz: {} dBFS RMS error",
+            20.0 * rms.log10()
+        );
+        assert!(rms < 0.001);
+    }
 }

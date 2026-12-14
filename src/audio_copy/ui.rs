@@ -306,7 +306,11 @@ impl AudioCopyState {
         if samples.is_empty() {
             return None;
         }
+        if samples.len() == clip.samples.len() {
+            return Some(clip.clone());
+        }
         Some(Clip {
+            side: clip.side.as_ref().map(|v| Arc::new(waveform::trimmed_samples(v, trim).to_vec())),
             samples: Arc::new(samples.to_vec()),
             sample_rate: clip.sample_rate,
             name: clip.name.clone(),
@@ -678,7 +682,13 @@ impl AudioCopyState {
         }
         if let Some(stem) = self.stems.get(index) {
             self.previewing_clip = false;
-            self.status = match self.preview.audition(stem.samples.clone(), stem.sample_rate) {
+            let request = if stem.kind == separate::StemKind::Full {
+                let side = self.trimmed_clip().and_then(|clip| clip.side);
+                self.preview.audition_stereo(stem.samples.clone(), side, stem.sample_rate)
+            } else {
+                self.preview.audition(stem.samples.clone(), stem.sample_rate)
+            };
+            self.status = match request {
                 Ok(_) => {
                     self.preview_playing = true;
                     self.preview_position = 0;
@@ -715,7 +725,7 @@ impl AudioCopyState {
             }
         }
         // Start playing the trimmed selection.
-        match self.preview.audition(clip.samples, clip.sample_rate) {
+        match self.preview.audition_stereo(clip.samples, clip.side, clip.sample_rate) {
             Ok(_) => {
                 self.previewing_clip = true;
                 self.preview_playing = true;
@@ -1364,6 +1374,7 @@ mod tests {
 
     pub(super) fn clip(name: &str) -> Clip {
         Clip {
+            side: None,
             samples: Arc::new(vec![0.1; 2048]),
             sample_rate: 16000,
             name: name.into(),
@@ -1395,6 +1406,7 @@ mod tests {
         samples[0] = -0.5;
         samples[999] = 0.75;
         let clip = Clip {
+            side: None,
             samples: Arc::new(samples),
             sample_rate: 1000,
             name: "t.wav".into(),
@@ -1413,6 +1425,7 @@ mod tests {
     fn trimmed_clip_returns_only_selected_region() {
         let mut state = state();
         state.clip = Some(Clip {
+            side: None,
             samples: Arc::new((0..100).map(|i| i as f32).collect()),
             sample_rate: 100,
             name: "nums.wav".into(),

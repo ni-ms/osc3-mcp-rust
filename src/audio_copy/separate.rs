@@ -356,6 +356,7 @@ impl Reconstructor<'_> {
             self.overlap_add(&mut out, &buf, t * HOP);
         }
         normalize(&mut out, self.norm);
+        out.drain(..FRAME - HOP);
         check_stopped(self.stopped)?;
         Ok(out)
     }
@@ -444,12 +445,16 @@ fn dsp_separate_cancellable(clip: &Clip, stopped: &dyn Fn() -> bool) -> Result<V
     validate_clip(clip)?;
     let signal = clip.samples.as_slice();
 
-    let spectrogram = Spectrogram::analyze(signal, stopped)?;
+    // Give sample zero full Hann overlap. Dividing masked frames by the
+    // near-zero window weight at an unpadded edge can produce a loud chirp.
+    let mut padded = vec![0.0; FRAME - HOP];
+    padded.extend_from_slice(signal);
+    let spectrogram = Spectrogram::analyze(&padded, stopped)?;
     let masks = Masks::from_spectrogram(&spectrogram, stopped)?;
     let norm = overlap_norm(
         &spectrogram.window,
         spectrogram.num_frames,
-        signal.len(),
+        padded.len(),
         stopped,
     )?;
 
@@ -462,7 +467,7 @@ fn dsp_separate_cancellable(clip: &Clip, stopped: &dyn Fn() -> bool) -> Result<V
         ifft,
         bin_hz: clip.sample_rate as f32 / FRAME as f32,
         inv_scale: 1.0 / FRAME as f32,
-        out_len: signal.len(),
+        out_len: padded.len(),
         sample_rate: clip.sample_rate,
         stopped,
     };
@@ -483,6 +488,7 @@ mod cancellation_tests {
     #[test]
     fn cancellation_between_fft_stages_stops_work_and_ml_fallback() {
         let clip = Clip {
+            side: None,
             name: "cancel.wav".into(),
             samples: Arc::new(vec![0.1; 8192]),
             sample_rate: 16000,

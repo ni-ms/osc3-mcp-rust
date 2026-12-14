@@ -3,7 +3,7 @@
 //!
 //! The synth re-pitches per MIDI note (the osc `frequency` param is a 440-Hz
 //! *ratio*, see `dsp/voice.rs::render_osc`), so absolute pitch is intentionally
-//! NOT matched here — we copy timbre: waveform from harmonicity, filter cutoff
+//! NOT matched here — we copy timbre: partials from spectral peaks, filter cutoff
 //! from spectral centroid, and ADSR from the amplitude envelope.
 
 use rustfft::{FftPlanner, num_complex::Complex};
@@ -16,6 +16,7 @@ use super::separate::{Stem, StemKind};
 
 /// Extracted descriptors used to choose patch parameters.
 struct Analysis {
+    partials: Option<[(f32, f32); 3]>,
     /// Spectral centroid in Hz (brightness).
     centroid: f32,
     /// 0 = noise-like, 1 = pure tone (1 − spectral flatness).
@@ -53,9 +54,7 @@ pub fn match_local_snapshot(
     let wave = pick_waveform(a.harmonicity, stem.kind);
     let bass_register = a.centroid < 400.0 || stem.label.eq_ignore_ascii_case("bass");
 
-    // Three oscillators on the same waveform: osc1 lead, osc2 slightly detuned
-    // for width, osc3 quiet sub/body. Pitch left at the 440 ratio (the MIDI note
-    // sets absolute pitch).
+    // Fallback for percussion and spectra without a clear tonal peak.
     let w: String = wave.to_string();
     p.waveform1 = w.clone();
     p.frequency1 = 440.0;
@@ -84,6 +83,40 @@ pub fn match_local_snapshot(
     p.filter_resonance = 0.12;
     p.filter_drive = 1.0;
     p.filter_env_amount = 0.0;
+
+    p.unison_volume1 = 1.0;
+    p.unison_volume2 = 1.0;
+    p.unison_volume3 = 1.0;
+    if let Some([(root, level), (second, g2), (third, g3)]) = a.partials {
+        p.waveform1 = "sine".into();
+        p.waveform2 = "sine".into();
+        p.waveform3 = "sine".into();
+        p.gain1 = level;
+        p.detune2 = 0.0;
+        p.detune3 = 0.0;
+        p.frequency2 = 440.0 * second;
+        p.frequency3 = 440.0 * third;
+        p.unison_volume2 = g2;
+        p.unison_volume3 = g3;
+        p.gain2 = 1.0;
+        p.gain3 = 1.0;
+        if g3 > 0.0 {
+            p.octave3 = 0;
+        }
+        // Keep the low-pass from erasing measured overtones.
+        if g2 > 0.0 {
+            p.filter_cutoff = (root.max(440.0) * second.max(third) * 2.0).clamp(80.0, 18000.0);
+        } else {
+            p.filter_cutoff = root.clamp(80.0, 18000.0);
+        }
+    }
+    // Budget the summed oscillator peaks like the factory default patch.
+    // Preserve partial ratios and leave room for chords before the limiter.
+    let peak = p.gain1 * p.unison_volume1 + p.gain2 * p.unison_volume2 + p.gain3 * p.unison_volume3;
+    let trim = 0.85 / peak.max(0.85);
+    p.gain1 *= trim;
+    p.gain2 *= trim;
+    p.gain3 *= trim;
 
     p.attack = a.attack;
     p.decay = a.decay;
@@ -115,7 +148,7 @@ fn analyze(
     stopped: &dyn Fn() -> bool,
 ) -> Result<Analysis, String> {
     let sr = sample_rate.max(1) as f32;
-    let (centroid, harmonicity) = spectral(samples, sr);
+    let (centroid, harmonicity, partials) = spectral(samples, sr);
     if stopped() {
         return Err("Local matching stopped or exceeded its time budget.".into());
     }
@@ -127,6 +160,11 @@ fn analyze(
     }
 
     Ok(Analysis {
+        partials: if kind == StemKind::Percussive {
+            None
+        } else {
+            partials
+        },
         centroid,
         harmonicity,
         attack,
@@ -136,28 +174,79 @@ fn analyze(
     })
 }
 
-/// Spectral centroid (Hz) and harmonicity (1 − flatness) from a windowed FFT
-/// taken around the loudest region of the signal.
-fn spectral(samples: &[f32], sr: f32) -> (f32, f32) {
-    const N: usize = 8192;
-    if samples.len() < 64 {
-        return (1000.0, 0.5);
+// First pair is Hz and relative level, remaining pairs are harmonic
+// numbers and relative levels. Ignore unrelated notes in the same band.
+type Partials = [(f32, f32); 3];
+
+fn harmonic_family(buf: &[Complex<f32>], bin: f32) -> Option<Partials> {
+    let mags: Vec<_> = buf[..buf.len() / 2].iter().map(|v| v.norm()).collect();
+    let mut peaks = Vec::new();
+    for (i, w) in mags.windows(3).enumerate() {
+        let [l, m, r] = [w[0], w[1], w[2]];
+        if m > l && m >= r && m > 1e-6 {
+            // Parabolic interpolation between FFT bins.
+            let offset = 0.5 * (r - l) / ((m - l) + (m - r));
+            let hz = (i as f32 + 1.0 + offset) * bin;
+            if hz >= 25.0 {
+                peaks.push((hz, m));
+            }
+        }
     }
+    peaks.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+    let strongest = peaks.first()?.1;
+    if strongest * strongest < 0.04 * mags.iter().map(|x| x * x).sum::<f32>() {
+        return None;
+    }
+    let mut best = 0.0;
+    let mut result = None;
+    for &(root, amp) in peaks.iter().take(12) {
+        if amp < strongest * 0.18 {
+            break;
+        }
+        let mut family = [(root, amp / strongest), (1., 0.), (1., 0.)];
+        let mut next = 1;
+        let mut score = amp;
+        for &(hz, m) in peaks.iter().take(48) {
+            let h = (hz / root).round();
+            if m < strongest * 0.04 {
+                break;
+            }
+            if (2.0..=32.0).contains(&h)
+                && (hz - h * root).abs() <= bin.min(root * 0.2).max(hz * 0.008)
+                && h != family[1].0
+            {
+                family[next] = (h, m / strongest);
+                score += 0.9 * m;
+                next += 1;
+                if next == 3 {
+                    break;
+                }
+            }
+        }
+        if score > best {
+            best = score;
+            result = Some(family);
+        }
+    }
+    result
+}
 
-    // Center the analysis window on the peak-amplitude sample.
-    let peak_idx = samples
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| {
-            a.abs()
-                .partial_cmp(&b.abs())
-                .unwrap_or(std::cmp::Ordering::Equal)
+fn spectral(samples: &[f32], sr: f32) -> (f32, f32, Option<Partials>) {
+    if samples.len() < 64 {
+        return (1000.0, 0.5, None);
+    }
+    let n = 8192.min(samples.len());
+    // Prefer sustained energy over an isolated peak sample.
+    let start = (0..=samples.len() - n)
+        .step_by(n / 4)
+        .max_by_key(|&i| {
+            samples[i..i + n]
+                .iter()
+                .map(|x| x.abs())
+                .sum::<f32>()
+                .to_bits()
         })
-        .map(|(i, _)| i)
         .unwrap_or(0);
-
-    let n = N.min(samples.len());
-    let start = peak_idx.saturating_sub(n / 2).min(samples.len() - n);
 
     let mut buf: Vec<Complex<f32>> = (0..n)
         .map(|i| {
@@ -197,7 +286,7 @@ fn spectral(samples: &[f32], sr: f32) -> (f32, f32) {
         0.5
     };
 
-    (centroid, 1.0 - flatness)
+    (centroid, 1.0 - flatness, harmonic_family(&buf, bin_hz))
 }
 
 /// Track the amplitude envelope and derive ADSR (seconds, seconds, 0..1, seconds).
@@ -232,7 +321,10 @@ fn envelope(samples: &[f32], sr: f32) -> (f32, f32, f32, f32) {
 
     // Onset: first crossing of 15% of the peak before the peak.
     let onset_idx = (0..=peak_idx).find(|&j| env[j] > 0.15 * peak).unwrap_or(0);
-    let attack = ((peak_idx - onset_idx) as f32 * tstep).clamp(0.001, 5.0);
+    let rise = (onset_idx..=peak_idx)
+        .find(|&j| env[j] >= peak * 0.9)
+        .unwrap_or(peak_idx);
+    let attack = ((rise - onset_idx) as f32 * tstep).clamp(0.005, 5.0);
 
     // Tail: last index above 10% of the peak.
     let tail_idx = (0..env.len())

@@ -106,6 +106,7 @@ pub const CHAT_STYLES: &str = r#"
         height: auto;
         min-width: 0px;
         min-height: 100%;
+        padding: 12px;
     }
     .chat-transcript {
         width: 1s;
@@ -115,7 +116,6 @@ pub const CHAT_STYLES: &str = r#"
         background-color: #F6F7FB;
         border: 1px solid #DEE2EC;
         corner-radius: 6px;
-        padding: 12px;
     }
     .msg-list { width: 1s; min-width: 0px; gap: 10px; }
     .msg-row { width: 1s; min-width: 0px; }
@@ -653,7 +653,10 @@ fn chat_transcript(cx: &mut Context) -> Entity {
                             message_row(cx, msg.role, msg.text.clone());
                         }
                     })
+                    // ScrollView measures its child to determine wheel travel.
+                    // A stretched stack reports only the viewport height.
                     .class("msg-list")
+                    .height(Auto)
                     .width(Stretch(1.0))
                     .min_width(Pixels(0.0));
                 }
@@ -688,6 +691,7 @@ fn message_row(cx: &mut Context, role: Role, text: String) {
             Label::new(cx, text.as_str())
                 .class("msg-text")
                 .class(text_class)
+                .height(Auto)
                 .width(Stretch(1.0))
                 .min_width(Pixels(0.0));
         })

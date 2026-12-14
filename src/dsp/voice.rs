@@ -91,6 +91,12 @@ impl FrameParams {
 }
 
 pub struct Voice {
+    // A retrigger can interrupt a waveform anywhere, including during release.
+    // Keep the actual output so even another retrigger mid-fade is continuous.
+    last_output: StereoSample,
+    transition: StereoSample,
+    fade_remaining: u32,
+    fade_length: u32,
     active: bool,
     age_samples: u64,
     note: u8,
@@ -119,6 +125,10 @@ impl Voice {
 
     pub fn new_with_pan(sample_rate: f32, pan: f32) -> Self {
         Self {
+            last_output: StereoSample::ZERO,
+            transition: StereoSample::ZERO,
+            fade_remaining: 0,
+            fade_length: (sample_rate * 0.002).round().max(1.0) as u32,
             active: false,
             age_samples: 0,
             note: 0,
@@ -136,6 +146,12 @@ impl Voice {
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {
+        if self.active {
+            self.transition = self.last_output;
+            self.fade_remaining = self.fade_length;
+        } else {
+            self.fade_remaining = 0;
+        }
         self.active = true;
         self.age_samples = 0;
         self.note = note;
@@ -175,6 +191,8 @@ impl Voice {
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.fade_length = (sample_rate * 0.002).round().max(1.0) as u32;
+        self.fade_remaining = self.fade_remaining.min(self.fade_length);
         self.filter_l.set_sample_rate(sample_rate);
         self.filter_r.set_sample_rate(sample_rate);
         self.envelope.set_sample_rate(sample_rate);
@@ -184,6 +202,8 @@ impl Voice {
     /// Clears all note state, including both envelopes (used by `Plugin::reset`).
     pub fn reset(&mut self) {
         self.active = false;
+        self.fade_remaining = 0;
+        self.last_output = StereoSample::ZERO;
         self.age_samples = 0;
         self.envelope.reset();
         self.filter_env.reset();
@@ -236,22 +256,30 @@ impl Voice {
             .envelope
             .process(f.attack, f.decay, f.sustain, f.release);
 
-        if !self.envelope.is_active() {
-            self.active = false;
-        }
-
         let amp = envelope_level * self.velocity;
         // Per-voice slight pan (constant power).
         let (pl, pr) = pan_gains(self.pan);
-        StereoSample {
+        let mut output = StereoSample {
             left: left * amp * pl,
             right: right * amp * pr,
+        };
+        if self.fade_remaining > 0 {
+            // Smoothstep has zero slope at both ends. Blend instead of adding
+            // the correction so a fast attack cannot double the peak level.
+            let t = self.fade_remaining as f32 / self.fade_length as f32;
+            let weight = t * t * (3.0 - 2.0 * t);
+            output = output.scale(1.0 - weight);
+            output.add_assign(self.transition.scale(weight));
+            self.fade_remaining -= 1;
         }
+        self.active = self.envelope.is_active() || self.fade_remaining > 0;
+        self.last_output = output;
+        output
     }
 
-    /// Whether the voice is still producing sound (envelope not idle).
+    /// Keep rendering until both the envelope and any interrupted note have ended.
     pub fn is_active(&self) -> bool {
-        self.envelope.is_active()
+        self.active
     }
 }
 

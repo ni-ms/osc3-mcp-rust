@@ -43,17 +43,31 @@ fn configure_audio(args: &mut Vec<String>) -> Result<(), String> {
         let default = include_default
             .then(|| host.default_output_device())
             .flatten();
-        let devices = host.output_devices().map_err(|e| e.to_string())?;
-        Ok(default.into_iter().chain(devices))
+        // Keep CoreAudio on its default route. Resolving a device by name
+        // causes CPAL to query input formats too, even for playback.
+        let others = if cfg!(target_os = "macos") && include_default {
+            None
+        } else {
+            Some(host.output_devices().map_err(|e| e.to_string())?)
+        };
+        Ok(default.into_iter().chain(others.into_iter().flatten()))
     })
 }
 
 trait OutputDevice {
+    fn current_stereo_rate(&self) -> Option<u32> {
+        None
+    }
     fn name(&self) -> Option<String>;
     fn configs(&self) -> Option<impl Iterator<Item = cpal::SupportedStreamConfigRange>>;
 }
 
 impl OutputDevice for cpal::Device {
+    fn current_stereo_rate(&self) -> Option<u32> {
+        let config = self.default_output_config().ok()?;
+        (config.channels() == 2).then_some(config.sample_rate())
+    }
+
     fn name(&self) -> Option<String> {
         self.description().ok().map(|d| d.name().to_owned())
     }
@@ -105,7 +119,11 @@ fn choose_output<D: OutputDevice, I: IntoIterator<Item = D>>(
 }
 
 fn device_choice<D: OutputDevice>(device: D, requested: &RequestedAudio) -> Option<AudioChoice> {
-    let name = device.name()?;
+    let name = if cfg!(target_os = "macos") && requested.device.is_none() {
+        "macOS default output".to_owned()
+    } else {
+        device.name()?
+    };
     if requested
         .device
         .as_deref()
@@ -113,9 +131,13 @@ fn device_choice<D: OutputDevice>(device: D, requested: &RequestedAudio) -> Opti
     {
         return None;
     }
+    // CoreAudio can advertise hands-free rates first, with the *current*
+    // stereo channel count attached to every rate. Selecting one switches profiles.
+    let current = requested.rate.or_else(|| device.current_stereo_rate());
     device
         .configs()?
-        .find_map(|config| config_choice(&name, config, requested))
+        .filter_map(|config| config_choice(&name, config, requested))
+        .min_by_key(|choice| (Some(choice.rate) != current, choice.rate.abs_diff(48_000)))
 }
 
 fn config_choice(
@@ -134,6 +156,9 @@ fn config_choice(
         requested.rate,
         requested.buffer,
     )?;
+    if cfg!(target_os = "macos") && requested.rate.is_none() && rate < 44_100 {
+        return None;
+    }
     Some(AudioChoice {
         device: name.to_owned(),
         rate,
@@ -162,7 +187,7 @@ fn default_backend() -> Option<&'static str> {
 
 impl RequestedAudio {
     fn apply(&self, args: &mut Vec<String>, choice: &AudioChoice) {
-        if self.device.is_none() {
+        if self.device.is_none() && !cfg!(target_os = "macos") {
             args.extend(["--output-device".into(), choice.device.clone()]);
         }
         if self.rate.is_none() {
@@ -199,6 +224,9 @@ fn configure_with<D: OutputDevice, I: IntoIterator<Item = D>>(
         backend,
     };
     let choice = choose_output(devices(requested.device.is_none())?, &requested).ok_or_else(|| {
+        if cfg!(target_os = "macos") && requested.device.is_none() {
+            return "No compatible stereo configuration for the macOS default output. If Bluetooth is in call mode, close Sound settings and mic apps, reconnect the headphones and retry. Or select a stereo device with --output-device.".to_string();
+        }
         "No compatible stereo audio output found. Check the output device or use --output-device to select one.".to_string()
     })?;
     eprintln!(

@@ -232,8 +232,6 @@ impl Plugin for SineSynth {
             self.audition_active_note = note;
         }
 
-        let mut block_peak = 0.0f32;
-
         for (sample_idx, channel_samples) in buffer.iter_samples().enumerate() {
             while let Some(event) = next_event {
                 if event.timing() > sample_idx as u32 {
@@ -258,10 +256,7 @@ impl Plugin for SineSynth {
             // Effects run on the summed stereo signal before the output limiter.
             // `FxFrame::next` advances every effects smoother exactly once.
             let fx_frame = FxFrame::next(&self.params.effects);
-            let mut out = self.effects.process(sample, &fx_frame);
-            out.left = soft_limit(out.left);
-            out.right = soft_limit(out.right);
-            block_peak = block_peak.max(out.left.abs().max(out.right.abs()));
+            let out = self.effects.process(sample, &fx_frame);
 
             let mut channels = channel_samples.into_iter();
             if let Some(left) = channels.next() {
@@ -279,9 +274,11 @@ impl Plugin for SineSynth {
         // Include preview playback in the published peak (preview is mixed in
         // after the synth render above). Scan the final buffer so the meter
         // reflects what is actually heard. No allocations.
-        let mut output_peak = block_peak;
+        let mut output_peak = 0.0f32;
         for channel_samples in buffer.iter_samples() {
             for sample in channel_samples {
+                // Protect the combined signal, including simultaneous previews.
+                *sample = soft_limit(*sample);
                 let a = sample.abs();
                 if a > output_peak {
                     output_peak = a;

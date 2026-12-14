@@ -117,7 +117,9 @@ retired buffers on submissions/explicit reclamation; idle retention is bounded.
 Shutdown invalidates older auditions and guarantees silence at the next callback
 boundary, retaining payloads until they can be retired. Plugin destruction must
 follow stopped processing; retained clips/queues are destroyed on that lifecycle
-thread. Mono summation, 0.9 gain and nearest-sample resampling are unchanged.
+thread. Preview gain is 0.9. Imported stereo clips retain their side channel for playback.
+Tests cover stereo reconstruction, 44.1 to 48 kHz treble preservation and
+96 to 48 kHz alias rejection with windowed sinc conversion.
 
 Tool arguments must be objects with recognized fields and required values. Numeric
 strings remain accepted; numeric integer inputs round to nearest, ties away from

@@ -301,6 +301,7 @@ impl CaptureHandle {
         let sample_rate = snapshot.sample_rate.max(1);
         let duration_secs = samples.len() as f32 / sample_rate as f32;
         Ok(Clip {
+            side: None,
             samples: Arc::new(samples),
             sample_rate,
             name: name.into(),
@@ -1100,6 +1101,7 @@ pub fn drain_to_clip(
     let sample_rate = sample_rate.max(1);
     let duration_secs = samples.len() as f32 / sample_rate as f32;
     Ok(Clip {
+        side: None,
         samples: Arc::new(samples),
         sample_rate,
         name: name.into(),

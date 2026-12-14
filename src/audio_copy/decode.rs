@@ -1,4 +1,4 @@
-//! Decode an uploaded audio file to a mono `f32` buffer via `symphonia`.
+//! Decode an uploaded audio file to mono analysis samples and optional stereo difference samples via `symphonia`.
 //!
 //! This allocates heavily and is only ever called off the audio thread (from the
 //! Audio Copy panel's background task).
@@ -21,6 +21,8 @@ const MAX_SECONDS: f32 = 30.0;
 /// A decoded, downmixed-to-mono audio clip.
 #[derive(Clone)]
 pub struct Clip {
+    /// Stereo difference (L-R)/2 for playback. Analysis uses the mono mid.
+    pub side: Option<Arc<Vec<f32>>>,
     pub samples: Arc<Vec<f32>>,
     pub sample_rate: u32,
     pub name: String,
@@ -79,6 +81,7 @@ fn open_decoder(path: &Path) -> Result<DecoderSource, String> {
 /// Decode every audio packet, downmixing to mono and truncating at `MAX_SECONDS`.
 fn decode_samples(
     source: &mut DecoderSource,
+    side: &mut Option<Vec<f32>>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<f32>, String> {
     let mut samples: Vec<f32> = Vec::new();
@@ -100,6 +103,7 @@ fn decode_samples(
             Ok(decoded) => {
                 if append_decoded(
                     &mut source.sample_rate,
+                    side,
                     &mut samples,
                     &mut sample_buf,
                     decoded,
@@ -130,6 +134,7 @@ fn next_packet(
 /// Downmix one decoded packet and report whether the length cap was reached.
 fn append_decoded(
     sample_rate: &mut u32,
+    side: &mut Option<Vec<f32>>,
     samples: &mut Vec<f32>,
     scratch: &mut Vec<f32>,
     decoded: GenericAudioBufferRef<'_>,
@@ -141,7 +146,7 @@ fn append_decoded(
     if rate > 384_000 || decoded.capacity() > 384_000 {
         return Err("Audio rate or packet exceeds the processing budget.".into());
     }
-    append_mono(samples, scratch, decoded, channels)?;
+    append_mono(samples, side, scratch, decoded, channels)?;
 
     let full = samples.len() as f32 / rate as f32 >= MAX_SECONDS;
     if full {
@@ -153,6 +158,7 @@ fn append_decoded(
 /// Downmix one decoded packet to mono and append it to `samples`.
 fn append_mono(
     samples: &mut Vec<f32>,
+    side: &mut Option<Vec<f32>>,
     scratch: &mut Vec<f32>,
     decoded: GenericAudioBufferRef<'_>,
     channels: usize,
@@ -163,6 +169,13 @@ fn append_mono(
         let mono = frame.iter().sum::<f32>() / channels as f32;
         if !mono.is_finite() {
             return Err("Audio contains nonfinite samples.".into());
+        }
+        if channels == 2 {
+            let difference = frame[0] * 0.5 - frame[1] * 0.5;
+            side.get_or_insert_with(|| vec![0.0; samples.len()])
+                .push(difference);
+        } else if let Some(v) = side.as_mut() {
+            v.push(0.0);
         }
         samples.push(mono);
     }
@@ -189,12 +202,17 @@ pub fn load_clip_cancellable(path: &Path, stopped: &dyn Fn() -> bool) -> Result<
         return Err("Loading stopped.".into());
     }
     let mut source = open_decoder(path)?;
-    let samples = decode_samples(&mut source, stopped)?;
+    let mut side = None;
+    let samples = decode_samples(&mut source, &mut side, stopped)?;
     if samples.is_empty() {
         return Err("decoded zero samples (empty or silent file)".to_string());
     }
     let duration_secs = samples.len() as f32 / source.sample_rate as f32;
     Ok(Clip {
+        side: side.map(|mut v| {
+            v.truncate(samples.len());
+            Arc::new(v)
+        }),
         samples: Arc::new(samples),
         sample_rate: source.sample_rate,
         name: clip_name(path),
